@@ -103,4 +103,8 @@ inline void sauverCompteur(uint16_t c) {
 // Efface TOUT ce que le CubeSat a mémorisé (reset usine).
 inline void effacerMemoire() {
   prefs.clear();
+  // La flash est vide, mais la copie du journal en RAM contient encore
+  // l'ancien historique : le prochain journaliser() la réécrirait en
+  // entier dans la flash. On la remet donc à zéro elle aussi.
+  journal = Journal{};
 }
