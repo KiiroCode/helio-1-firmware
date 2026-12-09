@@ -94,7 +94,7 @@ constexpr float    MOUVEMENT_DEG         = 15.0f; // le cube a bougé de plus de
 // Mettre à false pour les essais sur table SANS batterie (carte alimentée
 // par l'USB de l'ordinateur) : sinon la tension mesurée (~0 V) serait
 // jugée anormale et le CubeSat partirait aussitôt en safe mode.
-constexpr bool     SURVEILLER_BATTERIE   = true;
+constexpr bool     SURVEILLER_BATTERIE   = false; // essai sur plaque sans batterie : remettre à true avec la LiPo
 constexpr float    PONT_DIVISEUR         = 2.0f;  // 100 kΩ / 100 kΩ : la broche voit Vbat / 2
 constexpr uint16_t VBAT_FAIBLE_MV        = 3400;  // batterie faible : safe mode
 constexpr uint16_t VBAT_MIN_PLAUSIBLE_MV = 2800;  // en dessous ou au-dessus : mesure anormale
