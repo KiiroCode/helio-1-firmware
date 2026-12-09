@@ -43,6 +43,13 @@ constexpr uint8_t PIN_COUVERCLE   = 1;   // bouton vers GND, pull-up interne
 constexpr uint8_t PIN_VBAT        = 4;   // pont 100 kΩ / 100 kΩ sur la batterie
 constexpr uint8_t PIN_BOUTON_BOOT = 9;   // bouton BOOT de la carte (appui = niveau bas)
 
+// Canal du périphérique LEDC (générateur de signaux PWM) réservé au buzzer.
+// ESP32Servo choisit SES canaux sans savoir qui d'autre utilise le LEDC :
+// sur l'ESP32-C3 il prend 0 et 1 pour les deux premiers servos. Si le
+// buzzer prenait aussi le canal 0, le servo 1 recevrait la note du buzzer.
+// Le canal 5 n'est jamais pris par ESP32Servo avec moins de 6 servos.
+constexpr uint8_t CANAL_LEDC_BUZZER = 5;
+
 // ---------------------------------------------------------------------
 //  Adresses I2C
 // ---------------------------------------------------------------------

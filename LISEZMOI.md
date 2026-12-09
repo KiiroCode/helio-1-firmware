@@ -24,8 +24,10 @@ Le code a été écrit et vérifié sans le matériel ni les vraies bibliothèqu
 (contrôle de syntaxe uniquement). Points à surveiller à la première compilation :
 - **NimBLE-Arduino** : le code suit l'API de la version 2.x (rappels avec
   `NimBLEConnInfo&`). Avec une version 1.x, les signatures diffèrent.
-- **ESP32Servo + buzzer** : les deux utilisent le périphérique LEDC. Si le
-  buzzer ou un servo ne marche pas, c'est la première piste.
+- **ESP32Servo + buzzer** : les deux utilisent le périphérique LEDC. Le buzzer
+  a maintenant son propre canal (`CANAL_LEDC_BUZZER = 5` dans `config.h`),
+  que ESP32Servo ne prend pas. Si le buzzer ou un servo ne marche pas,
+  c'est quand même la première piste.
 - **Sens des axes** : selon la position du GY-521 dans le boîtier, inverser
   `SENS_ROULIS` / `SENS_TANGAGE` dans `config.h`, ou les formules d'`attitude.h`.
 

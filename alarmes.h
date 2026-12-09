@@ -14,6 +14,8 @@
 //  qui oscille. On utilise le périphérique LEDC de l'ESP32 (le même qui
 //  génère les signaux des servos) pour produire une note de 2700 Hz,
 //  fréquence où ce type de buzzer est le plus fort.
+//  Le buzzer a son propre canal LEDC (CANAL_LEDC_BUZZER, voir config.h),
+//  pour ne jamais partager celui d'un servo.
 //
 //  Tout est « non bloquant » : on ne fait jamais delay(). À chaque tour,
 //  on regarde l'heure (millis) et on décide si la LED doit être allumée.
@@ -32,8 +34,10 @@ namespace alarmes {
 inline void alarmesDemarrer() {
   pinMode(PIN_LED_VERTE, OUTPUT);
   pinMode(PIN_LED_ROUGE, OUTPUT);
-  // Associe la broche du buzzer à un canal LEDC (API du paquet esp32 3.x).
-  ledcAttach(PIN_BUZZER, alarmes::NOTE_HZ, 8);
+  // Associe la broche du buzzer à SON canal LEDC (API du paquet esp32 3.x).
+  // On impose le canal au lieu de laisser ledcAttach() prendre le premier
+  // libre (le 0), que ESP32Servo donnerait ensuite aussi au servo 1.
+  ledcAttachChannel(PIN_BUZZER, alarmes::NOTE_HZ, 8, CANAL_LEDC_BUZZER);
   ledcWriteTone(PIN_BUZZER, 0);   // 0 Hz = silence
 }
 
