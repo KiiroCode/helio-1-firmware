@@ -1,0 +1,324 @@
+// =====================================================================
+//  liaison.h — Liaison Bluetooth Low Energy avec la station sol
+// ---------------------------------------------------------------------
+//  C'EST LE CŒUR DU BONUS SÉCURITÉ.
+//
+//  Vocabulaire BLE en deux lignes :
+//   - le CubeSat est un « serveur GATT » : il expose un SERVICE qui
+//     contient des CARACTÉRISTIQUES (des petites cases de données) ;
+//   - l'iPhone est le « client » : il lit, écrit, ou s'abonne aux
+//     notifications de ces caractéristiques.
+//
+//  Notre service contient 3 caractéristiques :
+//   - TÉLÉMÉTRIE (lecture + notification) : l'état du CubeSat, 24 octets,
+//     envoyé 2 fois par seconde ;
+//   - COMMANDE (écriture) : les ordres de la station sol, 4 octets ;
+//   - JOURNAL (lecture) : les 16 derniers événements, 129 octets.
+//
+//  Toutes les trois exigent une liaison CHIFFRÉE et AUTHENTIFIÉE
+//  (READ_ENC / READ_AUTHEN, WRITE_ENC / WRITE_AUTHEN). Un téléphone non
+//  appairé qui essaie de lire reçoit une erreur « Insufficient
+//  Authentication » ; sur iPhone, cette erreur déclenche la fenêtre
+//  système « Demande de jumelage Bluetooth ».
+//
+//  Comment l'appairage est protégé :
+//   1) LE Secure Connections (échange de clés ECDH) + protection contre
+//      l'homme du milieu (MITM) : setSecurityAuth(true, true, true).
+//   2) Le CubeSat a un écran mais pas de clavier : DISPLAY_ONLY. Il
+//      AFFICHE un code à 6 chiffres, l'iPhone le fait SAISIR.
+//   3) Le code est tiré au hasard à chaque ouverture de la fenêtre
+//      (appui court sur BOOT, 60 s). Jamais de code fixe dans le code.
+//   4) Hors fenêtre, le CubeSat fournit un code aléatoire qu'il
+//      n'affiche pas : personne ne peut le deviner, l'appairage échoue.
+//      Et s'il réussissait quand même, il serait annulé.
+//   5) Deux stations appairées au maximum.
+//
+//  Comment les commandes sont protégées :
+//   - le chiffrement de la liaison empêche de les lire ou de les forger ;
+//   - chaque commande porte un COMPTEUR qui doit être strictement plus
+//     grand que celui de la commande précédente : une commande
+//     enregistrée puis renvoyée telle quelle (« rejeu ») est refusée.
+//
+//  Bibliothèque : NimBLE-Arduino (h2zero), version 2.x.
+// =====================================================================
+#pragma once
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+#include "config.h"
+#include "etat.h"
+#include "journal.h"
+
+// Codes des commandes (identiques dans la station sol).
+enum class Cmd : uint8_t {
+  DEPLOYER    = 0x01,
+  REPLIER     = 0x02,
+  SORTIR_SAFE = 0x03,
+  POINTAGE    = 0x04,   // paramètre : 0 = lumière, 1 = soleil virtuel
+  BALAYAGE    = 0x05
+};
+
+// Format d'une commande : 4 octets.
+struct __attribute__((packed)) Commande {
+  uint8_t  code;       // un Cmd
+  uint16_t compteur;   // anti-rejeu, envoyé en « little endian » (octet faible d'abord)
+  uint8_t  parametre;
+};
+
+// Format de la télémétrie : 24 octets. La station sol lit les octets
+// dans le même ordre (voir decoderTelemetrie() dans index.html).
+struct __attribute__((packed)) Telemetrie {
+  uint8_t  version;        // format de cette structure (1)
+  uint8_t  mode;           // un Mode
+  uint8_t  causesSafe;     // drapeaux Cause::
+  uint8_t  drapeaux;       // bit0 couvercle ouvert, bit1 soleil virtuel imposé,
+                           // bit2 panneau 1 suit la lumière, bit3 panneau 2 suit la lumière,
+                           // bit4 fenêtre d'appairage ouverte
+  int16_t  roulis_x10;     // dixièmes de degré (ex. : 123 = 12,3°)
+  int16_t  tangage_x10;
+  uint16_t lux[2];
+  uint8_t  servo[2];       // angles des servos en degrés
+  uint16_t vbat_mV;
+  uint16_t demarrages;
+  uint32_t uptime_s;
+  uint16_t dernierCompteur;// la station repart de cette valeur + 1
+};
+static_assert(sizeof(Telemetrie) == 24, "La telemetrie doit faire 24 octets");
+static_assert(sizeof(Commande) == 4, "Une commande doit faire 4 octets");
+
+namespace liaison {
+  inline NimBLEServer*         serveur = nullptr;
+  inline NimBLECharacteristic* chrTelemetrie = nullptr;
+  inline NimBLECharacteristic* chrCommande = nullptr;
+  inline NimBLECharacteristic* chrJournal = nullptr;
+  inline uint16_t connexion = 0xFFFF;        // identifiant de la connexion en cours
+  inline uint32_t prochaineTelemetrie = 0;
+
+  // Drapeaux posés pendant un appairage (voir onPassKeyDisplay).
+  inline bool appairageEnCours = false;
+  inline bool appairageHorsFenetre = false;
+
+  // Commande validée, en attente d'exécution par la boucle principale.
+  // On n'exécute RIEN dans les fonctions de rappel Bluetooth : elles
+  // tournent dans une autre tâche, et doivent rendre la main vite.
+  inline volatile bool commandeEnAttente = false;
+  inline Commande commande;
+}
+
+// ---------------------------------------------------------------------
+//  Fenêtre d'appairage
+// ---------------------------------------------------------------------
+inline void liaisonOuvrirFenetre() {
+  etat.codeAppairage = esp_random() % 1000000;   // nouveau code, au hasard
+  etat.fenetreAppairage = true;
+  etat.finFenetreMs = millis() + FENETRE_APPAIRAGE_MS;
+  journaliser(Evt::APPAIRAGE_OUVERT);
+  LOG("[ble] fenetre d'appairage ouverte\n");
+}
+
+inline void liaisonFermerFenetre() {
+  etat.fenetreAppairage = false;
+  etat.codeAppairage = 0;
+}
+
+// Coupe la connexion en cours (si elle existe).
+inline void liaisonDeconnecter() {
+  if (liaison::serveur && liaison::connexion != 0xFFFF) liaison::serveur->disconnect(liaison::connexion);
+}
+
+// Efface toutes les stations appairées (ouverture du boîtier, reset usine).
+inline void liaisonEffacerCles() {
+  liaisonDeconnecter();
+  NimBLEDevice::deleteAllBonds();
+  journaliser(Evt::CLES_EFFACEES);
+  LOG("[ble] tous les appairages sont effaces\n");
+}
+
+// ---------------------------------------------------------------------
+//  Rappels du serveur : connexion, appairage
+// ---------------------------------------------------------------------
+class RappelsServeur : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
+    liaison::connexion = info.getConnHandle();
+    etat.stationConnectee = true;
+    LOG("[ble] connexion\n");
+    // On demande tout de suite le chiffrement : une station déjà
+    // appairée le rétablit sans rien demander, une nouvelle doit
+    // s'appairer (et donc connaître le code).
+    NimBLEDevice::startSecurity(info.getConnHandle());
+  }
+
+  void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int raison) override {
+    liaison::connexion = 0xFFFF;
+    etat.stationConnectee = false;
+    liaison::appairageEnCours = false;
+    liaison::appairageHorsFenetre = false;
+    LOG("[ble] deconnexion (raison %d)\n", raison);
+    NimBLEDevice::startAdvertising();   // on redevient visible
+  }
+
+  // Appelée UNIQUEMENT pendant un nouvel appairage : la pile Bluetooth
+  // demande le code à afficher. C'est donc ici qu'on sait si quelqu'un
+  // essaie de s'appairer, et si la fenêtre est ouverte.
+  uint32_t onPassKeyDisplay() override {
+    liaison::appairageEnCours = true;
+    if (etat.fenetreAppairage) {
+      liaison::appairageHorsFenetre = false;
+      return etat.codeAppairage;                  // le code affiché à l'écran
+    }
+    // Hors fenêtre : code aléatoire jamais affiché. Personne ne peut le
+    // saisir correctement, l'appairage échouera.
+    liaison::appairageHorsFenetre = true;
+    return esp_random() % 1000000;
+  }
+
+  // Appelée à la fin d'un appairage OU d'une reconnexion chiffrée.
+  void onAuthenticationComplete(NimBLEConnInfo& info) override {
+    // 1) La liaison doit être chiffrée ET authentifiée (code saisi).
+    //    Un appairage « Just Works » (sans code) n'est pas authentifié.
+    if (!info.isEncrypted() || !info.isAuthenticated()) {
+      journaliser(Evt::APPAIRAGE_REFUSE, 3);
+      liaison::serveur->disconnect(info.getConnHandle());
+      return;
+    }
+
+    if (liaison::appairageEnCours) {            // c'était un NOUVEL appairage
+      liaison::appairageEnCours = false;
+
+      // 2) Hors fenêtre : on annule (défense en profondeur).
+      if (liaison::appairageHorsFenetre) {
+        NimBLEDevice::deleteBond(info.getIdAddress());
+        journaliser(Evt::APPAIRAGE_REFUSE, 1);
+        liaison::serveur->disconnect(info.getConnHandle());
+        return;
+      }
+      // 3) Trop de stations appairées : on refuse la nouvelle.
+      if (NimBLEDevice::getNumBonds() > APPAREILS_MAX) {
+        NimBLEDevice::deleteBond(info.getIdAddress());
+        journaliser(Evt::APPAIRAGE_REFUSE, 2);
+        liaison::serveur->disconnect(info.getConnHandle());
+        return;
+      }
+      journaliser(Evt::APPAIRAGE_REUSSI);
+      liaisonFermerFenetre();                   // une station à la fois
+    }
+    LOG("[ble] liaison chiffree et authentifiee\n");
+  }
+};
+
+// ---------------------------------------------------------------------
+//  Rappel de la caractéristique COMMANDE
+// ---------------------------------------------------------------------
+class RappelsCommande : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    // La pile refuse déjà l'écriture si la liaison n'est pas chiffrée et
+    // authentifiée (WRITE_ENC | WRITE_AUTHEN). On revérifie quand même :
+    // si la configuration changeait un jour par erreur, on resterait sûr.
+    if (!info.isEncrypted() || !info.isAuthenticated()) {
+      journaliser(Evt::COMMANDE_REFUSEE, 0);
+      return;
+    }
+
+    NimBLEAttValue valeur = c->getValue();
+    if (valeur.size() != sizeof(Commande)) {      // mauvaise taille : on ignore
+      journaliser(Evt::COMMANDE_REFUSEE, 0);
+      return;
+    }
+    Commande cmd;
+    memcpy(&cmd, valeur.data(), sizeof(Commande));
+
+    // Anti-rejeu : le compteur doit avancer.
+    if (cmd.compteur <= etat.dernierCompteur) {
+      journaliser(Evt::COMMANDE_REJOUEE, cmd.code);
+      return;
+    }
+    sauverCompteur(cmd.compteur);
+
+    // Commande valide : on la confie à la boucle principale.
+    liaison::commande = cmd;
+    liaison::commandeEnAttente = true;
+  }
+};
+
+// ---------------------------------------------------------------------
+//  Démarrage du Bluetooth
+// ---------------------------------------------------------------------
+inline void liaisonDemarrer() {
+  NimBLEDevice::init(BLE_NOM);
+  NimBLEDevice::setMTU(185);   // paquets plus grands : la télémétrie (24 o) passe d'un coup
+
+  // Sécurité : bonding (on mémorise la station), MITM, Secure Connections.
+  NimBLEDevice::setSecurityAuth(true, true, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+
+  liaison::serveur = NimBLEDevice::createServer();
+  liaison::serveur->setCallbacks(new RappelsServeur());
+
+  NimBLEService* service = liaison::serveur->createService(UUID_SERVICE);
+
+  liaison::chrTelemetrie = service->createCharacteristic(
+      UUID_TELEMETRIE,
+      NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN |
+      NIMBLE_PROPERTY::NOTIFY);
+
+  liaison::chrCommande = service->createCharacteristic(
+      UUID_COMMANDE,
+      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  liaison::chrCommande->setCallbacks(new RappelsCommande());
+
+  liaison::chrJournal = service->createCharacteristic(
+      UUID_JOURNAL,
+      NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN);
+
+  service->start();
+
+  // Publicité : ce que voient les téléphones qui scannent. Le nom reste
+  // générique (pas de numéro de série, pas d'adresse).
+  NimBLEAdvertising* pub = NimBLEDevice::getAdvertising();
+  pub->setName(BLE_NOM);
+  pub->addServiceUUID(UUID_SERVICE);
+  pub->start();
+  LOG("[ble] pret, %d station(s) appairee(s)\n", NimBLEDevice::getNumBonds());
+}
+
+// ---------------------------------------------------------------------
+//  Mise à jour régulière : télémétrie, journal, fin de fenêtre
+// ---------------------------------------------------------------------
+inline void liaisonMettreAJour() {
+  // La fenêtre d'appairage se referme toute seule au bout de 60 s.
+  if (etat.fenetreAppairage && millis() > etat.finFenetreMs) liaisonFermerFenetre();
+
+  if (millis() < liaison::prochaineTelemetrie) return;
+  liaison::prochaineTelemetrie = millis() + TELEMETRIE_PERIODE_MS;
+
+  Telemetrie t;
+  t.version     = 1;
+  t.mode        = static_cast<uint8_t>(etat.mode);
+  t.causesSafe  = etat.causesSafe;
+  t.drapeaux    = (etat.couvercleOuvert ? 1 : 0)
+                | (etat.pointage == Pointage::SOLEIL_VIRTUEL ? 2 : 0)
+                | (etat.suitLumiere[0] ? 4 : 0)
+                | (etat.suitLumiere[1] ? 8 : 0)
+                | (etat.fenetreAppairage ? 16 : 0);
+  t.roulis_x10  = static_cast<int16_t>(etat.roulis * 10);
+  t.tangage_x10 = static_cast<int16_t>(etat.tangage * 10);
+  for (int i = 0; i < 2; i++) {
+    t.lux[i]   = static_cast<uint16_t>(min(etat.lux[i], 65535.0f));
+    t.servo[i] = etat.angleServo[i];
+  }
+  t.vbat_mV         = etat.vbat_mV;
+  t.demarrages      = etat.nbDemarrages;
+  t.uptime_s        = millis() / 1000;
+  t.dernierCompteur = etat.dernierCompteur;
+
+  liaison::chrTelemetrie->setValue(reinterpret_cast<uint8_t*>(&t), sizeof(t));
+  liaison::chrJournal->setValue(reinterpret_cast<uint8_t*>(&journal), sizeof(journal));
+  if (etat.stationConnectee) liaison::chrTelemetrie->notify();
+}
+
+// Renvoie true (et remplit `cmd`) si une commande attend d'être exécutée.
+inline bool liaisonCommandeRecue(Commande& cmd) {
+  if (!liaison::commandeEnAttente) return false;
+  cmd = liaison::commande;
+  liaison::commandeEnAttente = false;
+  return true;
+}

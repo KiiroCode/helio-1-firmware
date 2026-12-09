@@ -1,0 +1,352 @@
+// =====================================================================
+//  CubeSat.ino — Programme principal du CubeSat de bureau
+// ---------------------------------------------------------------------
+//  Carte : ESP32-C3 SuperMini (Arduino IDE : « ESP32C3 Dev Module »,
+//          Outils › USB CDC On Boot › Enabled).
+//
+//  Bibliothèques à installer (Croquis › Inclure une bibliothèque ›
+//  Gérer les bibliothèques) :
+//    - NimBLE-Arduino (h2zero)         version 2.x
+//    - Adafruit SSD1306 + Adafruit GFX Library
+//    - Adafruit MPU6050 (+ Adafruit Unified Sensor, proposée avec)
+//    - ESP32Servo (Kevin Harrington)
+//    - BH1750 (Christopher Laws)
+//  Preferences est fournie avec le paquet esp32.
+//
+//  ORGANISATION DU CODE
+//  Chaque fichier .h de ce dossier s'occupe d'UNE partie du CubeSat :
+//    config.h       réglages (broches, seuils, UUID)
+//    etat.h         l'état partagé entre tous les modules
+//    journal.h      journal des événements + mémoire non volatile
+//    alimentation.h tension de la batterie
+//    boitier.h      bouton du couvercle et bouton BOOT
+//    attitude.h     MPU6050 : inclinaison, rotation
+//    panneaux.h     servos + capteurs de lumière + suivi
+//    alarmes.h      LED et buzzer
+//    ecran.h        affichage OLED
+//    liaison.h      Bluetooth sécurisé avec la station sol
+//  Ce fichier-ci est le « chef d'orchestre » : il initialise tout, puis
+//  décide du MODE du CubeSat et appelle chaque module à chaque tour.
+//
+//  RÈGLE D'OR : la boucle loop() ne s'arrête jamais (pas de delay()).
+//  Chaque module regarde l'heure (millis()) et ne travaille que quand
+//  c'est son tour. C'est ce qui permet de faire tourner les servos,
+//  lire les capteurs, rafraîchir l'écran et parler en Bluetooth
+//  « en même temps ».
+// =====================================================================
+
+#include <Wire.h>
+#include <esp_system.h>
+#include "config.h"
+#include "etat.h"
+#include "journal.h"
+#include "alimentation.h"
+#include "boitier.h"
+#include "attitude.h"
+#include "panneaux.h"
+#include "alarmes.h"
+#include "ecran.h"
+#include "liaison.h"
+
+// ---------------------------------------------------------------------
+//  Variables du programme principal
+// ---------------------------------------------------------------------
+uint32_t debutDemarrage = 0;       // quand le mode DEMARRAGE a commencé
+uint32_t prochaineLumiere = 0;     // prochaines lectures périodiques
+uint32_t prochaineBatterie = 0;
+uint32_t prochainLog = 0;
+uint32_t resetArmeDepuis = 0;      // 0 = reset usine non armé
+uint32_t retourneDepuis = 0;       // depuis quand le cube est à l'envers
+bool     batterieDejaSignalee = false;
+
+// ---------------------------------------------------------------------
+//  Changements de mode
+// ---------------------------------------------------------------------
+
+// Entre en safe mode pour la raison `cause` (un drapeau Cause::).
+// Si on y est déjà, on ajoute simplement la nouvelle cause.
+void entrerSafe(uint8_t cause) {
+  bool nouvelleCause = (etat.causesSafe & cause) == 0;
+  etat.causesSafe |= cause;
+  if (etat.mode != Mode::SAFE) {
+    etat.mode = Mode::SAFE;
+    panneauxReplier();                       // on protège les panneaux
+    journaliser(Evt::SAFE_ENTREE, etat.causesSafe);
+    LOG("[mode] SAFE (causes 0x%02X)\n", etat.causesSafe);
+  } else if (nouvelleCause) {
+    journaliser(Evt::SAFE_ENTREE, etat.causesSafe);
+  }
+}
+
+void entrerDeploiement() {
+  etat.mode = Mode::DEPLOIEMENT;
+  panneauxDeployer();
+  LOG("[mode] DEPLOIEMENT\n");
+}
+
+// Causes de safe mode qui sont ENCORE vraies en ce moment. On ne peut
+// pas sortir du safe mode tant que le problème n'est pas réglé.
+uint8_t causesToujoursActives() {
+  uint8_t c = 0;
+  if (etat.couvercleOuvert) c |= Cause::COUVERCLE;
+  if (SURVEILLER_BATTERIE && batterieFaible())  c |= Cause::BATTERIE;
+  if (SURVEILLER_BATTERIE && tensionAnormale()) c |= Cause::TENSION;
+  if (etat.rotationDegS > ROTATION_MAX_DEG_S)   c |= Cause::ROTATION;
+  return c;
+}
+
+// ---------------------------------------------------------------------
+//  Exécution d'une commande reçue de la station sol (déjà authentifiée
+//  et vérifiée contre le rejeu dans liaison.h)
+// ---------------------------------------------------------------------
+void executerCommande(const Commande& cmd) {
+  bool acceptee = false;
+
+  switch (static_cast<Cmd>(cmd.code)) {
+    case Cmd::DEPLOYER:
+      if (etat.mode == Mode::REPLIE) { entrerDeploiement(); acceptee = true; }
+      break;
+
+    case Cmd::REPLIER:
+      if (etat.mode == Mode::NOMINAL || etat.mode == Mode::DEPLOIEMENT) {
+        etat.mode = Mode::REPLIE;
+        panneauxReplier();
+        acceptee = true;
+      }
+      break;
+
+    case Cmd::SORTIR_SAFE:
+      // Seule la station sol peut sortir le CubeSat du safe mode, et
+      // seulement si plus aucune anomalie n'est présente.
+      if (etat.mode == Mode::SAFE && causesToujoursActives() == 0) {
+        etat.causesSafe = 0;
+        batterieDejaSignalee = false;
+        journaliser(Evt::SAFE_SORTIE);
+        entrerDeploiement();
+        acceptee = true;
+      }
+      break;
+
+    case Cmd::POINTAGE:
+      etat.pointage = cmd.parametre ? Pointage::SOLEIL_VIRTUEL : Pointage::LUMIERE;
+      journaliser(Evt::MODE_POINTAGE, cmd.parametre ? 1 : 0);
+      if (etat.mode == Mode::NOMINAL && etat.pointage == Pointage::LUMIERE) panneauxRelancerBalayage();
+      acceptee = true;
+      break;
+
+    case Cmd::BALAYAGE:
+      if (etat.mode == Mode::NOMINAL) { panneauxRelancerBalayage(); acceptee = true; }
+      break;
+  }
+
+  journaliser(acceptee ? Evt::COMMANDE_OK : Evt::COMMANDE_REFUSEE, cmd.code);
+  LOG("[cmd] code %u compteur %u : %s\n", cmd.code, cmd.compteur, acceptee ? "OK" : "refusee");
+}
+
+// ---------------------------------------------------------------------
+//  Reset usine : BOOT maintenu 10 s, puis cube retourné 3 s
+// ---------------------------------------------------------------------
+void faireResetUsine() {
+  ecranMessage("RESET USINE", "Effacement...", 5000);
+  ecranMettreAJour();
+  liaisonEffacerCles();          // oublie toutes les stations sol
+  effacerMemoire();              // efface journal et compteurs
+  journaliser(Evt::RESET_USINE); // premier événement du nouveau journal
+  delay(1500);                   // seul delay() du programme : on redémarre juste après
+  ESP.restart();
+}
+
+void surveillerResetUsine() {
+  if (resetArmeDepuis == 0) return;
+  uint32_t maintenant = millis();
+
+  if (maintenant - resetArmeDepuis > RESET_DELAI_MAX_MS) {   // trop tard : on abandonne
+    resetArmeDepuis = 0;
+    retourneDepuis = 0;
+    ecranMessage("RESET USINE", "Annule", 1500);
+    return;
+  }
+  if (etat.retourne) {
+    if (retourneDepuis == 0) retourneDepuis = maintenant;
+    if (maintenant - retourneDepuis > RESET_RETOURNEMENT_MS) faireResetUsine();
+  } else {
+    retourneDepuis = 0;
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Surveillance des anomalies (en dehors du safe mode)
+// ---------------------------------------------------------------------
+void surveillerAnomalies() {
+  // Le boîtier : surveillé dans TOUS les modes.
+  bool etaitOuvert = etat.couvercleOuvert;
+  if (couvercleSurveiller()) {                     // vient de s'ouvrir
+    journaliser(Evt::COUVERCLE_OUVERT);
+    if (!MODE_DEV) liaisonEffacerCles();           // comme un module de sécurité : on détruit les clés
+    entrerSafe(Cause::COUVERCLE);
+  } else if (etaitOuvert && !etat.couvercleOuvert) {
+    journaliser(Evt::COUVERCLE_FERME);
+  }
+
+  // Le reste n'a de sens qu'une fois démarré et hors safe mode.
+  if (etat.mode == Mode::SAFE || etat.mode == Mode::DEMARRAGE) return;
+
+  if (rotationIncontrolee()) entrerSafe(Cause::ROTATION);
+
+  if (SURVEILLER_BATTERIE) {
+    if (tensionAnormale()) {
+      journaliser(Evt::TENSION_ANORMALE, etat.vbat_mV / 100);   // en dixièmes de volt
+      entrerSafe(Cause::TENSION);
+    } else if (batterieFaible()) {
+      if (!batterieDejaSignalee) { journaliser(Evt::BATTERIE_FAIBLE); batterieDejaSignalee = true; }
+      entrerSafe(Cause::BATTERIE);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Commandes de test par le moniteur série (mode développement)
+// ---------------------------------------------------------------------
+//  Taper une lettre dans le moniteur série (115200 bauds) :
+//    s : couper / remettre le buzzer      a : ouvrir la fenêtre d'appairage
+//    r : relancer un balayage             v : basculer lumière / soleil virtuel
+//    x : sortir du safe mode (sans station sol, POUR LES ESSAIS UNIQUEMENT)
+void commandesSerie() {
+#if MODE_DEV
+  if (!Serial.available()) return;
+  char c = Serial.read();
+  switch (c) {
+    case 's': alarmes::silence = !alarmes::silence; LOG("buzzer %s\n", alarmes::silence ? "coupe" : "actif"); break;
+    case 'a': liaisonOuvrirFenetre(); break;
+    case 'r': panneauxRelancerBalayage(); break;
+    case 'v': etat.pointage = (etat.pointage == Pointage::LUMIERE) ? Pointage::SOLEIL_VIRTUEL : Pointage::LUMIERE;
+              if (etat.pointage == Pointage::LUMIERE) panneauxRelancerBalayage();
+              break;
+    case 'x': if (etat.mode == Mode::SAFE) { etat.causesSafe = 0; entrerDeploiement(); } break;
+  }
+#endif
+}
+
+// =====================================================================
+//  setup() : exécuté une fois, à la mise sous tension
+// =====================================================================
+void setup() {
+#if MODE_DEV
+  Serial.begin(115200);
+  delay(500);                    // laisse le temps au moniteur série de se connecter
+#endif
+  LOG("\n=== CubeSat ===\n");
+
+  // Pourquoi la carte a-t-elle (re)démarré ? Mise sous tension, bouton
+  // reset, chute de tension (brownout), plantage (panic, watchdog)...
+  etat.causeReset = static_cast<uint8_t>(esp_reset_reason());
+
+  journalDemarrer();
+  journaliser(Evt::DEMARRAGE, etat.causeReset);
+
+  // Bus I2C partagé par l'écran, le MPU et les deux capteurs de lumière.
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.setClock(400000);         // 400 kHz : tous nos modules le supportent
+
+  ecranDemarrer();
+  alarmesDemarrer();
+  boitierDemarrer();
+  alimentationDemarrer();
+  alimentationMesurer();         // première mesure tout de suite
+  attitudeDemarrer();
+  panneauxDemarrer();
+  liaisonDemarrer();
+
+  // Un redémarrage après un plantage ou une chute de tension n'est pas
+  // normal : on finira le démarrage en safe mode.
+  esp_reset_reason_t r = esp_reset_reason();
+  if (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
+      r == ESP_RST_WDT || r == ESP_RST_BROWNOUT) {
+    etat.causesSafe |= Cause::DEMARRAGE;
+  }
+
+  etat.mode = Mode::DEMARRAGE;
+  debutDemarrage = millis();
+}
+
+// =====================================================================
+//  loop() : exécuté en boucle, des centaines de fois par seconde
+// =====================================================================
+void loop() {
+  uint32_t maintenant = millis();
+
+  // ---- 1) Lire les capteurs -----------------------------------------
+  attitudeMettreAJour();
+  if (maintenant >= prochaineLumiere)  { prochaineLumiere  = maintenant + 150;  lumieresLire(); }
+  if (maintenant >= prochaineBatterie) { prochaineBatterie = maintenant + 1000; alimentationMesurer(); }
+
+  // ---- 2) Surveiller les anomalies et les boutons --------------------
+  surveillerAnomalies();
+
+  switch (boutonBootSurveiller()) {
+    case ActionBoot::APPUI_COURT:
+      liaisonOuvrirFenetre();
+      break;
+    case ActionBoot::APPUI_RESET:
+      resetArmeDepuis = millis();
+      retourneDepuis = 0;
+      ecranMessage("RESET USINE", "Retournez le cube\net gardez-le 3 s", RESET_DELAI_MAX_MS);
+      break;
+    case ActionBoot::AUCUNE:
+      break;
+  }
+  surveillerResetUsine();
+
+  // ---- 3) Ordres de la station sol -----------------------------------
+  Commande cmd;
+  if (liaisonCommandeRecue(cmd)) executerCommande(cmd);
+  commandesSerie();
+
+  // ---- 4) Machine à états : que fait-on dans le mode actuel ? --------
+  switch (etat.mode) {
+    case Mode::DEMARRAGE:
+      if (maintenant - debutDemarrage > ECRAN_DEMARRAGE_MS) {
+        if (etat.couvercleOuvert) etat.causesSafe |= Cause::COUVERCLE;
+        if (etat.causesSafe) {
+          uint8_t c = etat.causesSafe;
+          etat.causesSafe = 0;
+          entrerSafe(c);                 // démarrage anormal : safe mode directement
+        } else {
+          entrerDeploiement();
+        }
+      }
+      break;
+
+    case Mode::DEPLOIEMENT:
+      if (servosTousArrives()) {         // les deux panneaux sont ouverts
+        journaliser(Evt::DEPLOIEMENT_FINI);
+        etat.mode = Mode::NOMINAL;
+        panneauxRelancerBalayage();      // première recherche de la lumière
+        LOG("[mode] NOMINAL\n");
+      }
+      break;
+
+    case Mode::NOMINAL:
+      panneauxPiloter();                 // suivi de la lumière ou soleil virtuel
+      break;
+
+    case Mode::REPLIE:
+    case Mode::SAFE:
+      break;                             // panneaux repliés, on attend la station sol
+  }
+
+  // ---- 5) Agir et afficher -------------------------------------------
+  servosAvancer();
+  alarmesMettreAJour();
+  ecranMettreAJour();
+  liaisonMettreAJour();
+
+  // ---- 6) Une ligne de diagnostic par seconde (mode développement) ---
+  if (MODE_DEV && maintenant >= prochainLog) {
+    prochainLog = maintenant + 1000;
+    LOG("%s | R%+5.1f T%+5.1f rot%5.0f | lux %5.0f %5.0f | servo %3u %3u | %4u mV | couv %d\n",
+        nomMode(etat.mode), etat.roulis, etat.tangage, etat.rotationDegS,
+        etat.lux[0], etat.lux[1], etat.angleServo[0], etat.angleServo[1],
+        etat.vbat_mV, etat.couvercleOuvert);
+  }
+}
