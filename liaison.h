@@ -21,6 +21,11 @@
 //  Authentication » ; sur iPhone, cette erreur déclenche la fenêtre
 //  système « Demande de jumelage Bluetooth ».
 //
+//  L'abonnement aux notifications (le descripteur 0x2902 que la pile crée
+//  automatiquement) exige lui aussi une liaison chiffrée et authentifiée :
+//  sinon un téléphone non appairé pourrait s'abonner et recevoir la
+//  télémétrie en clair, sans jamais la « lire ».
+//
 //  Comment l'appairage est protégé :
 //   1) LE Secure Connections (échange de clés ECDH) + protection contre
 //      l'homme du milieu (MITM) : setSecurityAuth(true, true, true).
@@ -103,6 +108,11 @@ namespace liaison {
   inline volatile bool commandeEnAttente = false;
   inline Commande commande;
 }
+
+// Fonction interne de la pile NimBLE (fichier ble_gatts.c), sans en-tête
+// public : elle fixe les permissions de TOUS les descripteurs d'abonnement
+// (0x2902). Elle doit être appelée avant le démarrage du serveur GATT.
+extern "C" void ble_gatts_set_clt_cfg_perm_flags(uint8_t flags);
 
 // ---------------------------------------------------------------------
 //  Fenêtre d'appairage
@@ -249,6 +259,12 @@ inline void liaisonDemarrer() {
   // Sécurité : bonding (on mémorise la station), MITM, Secure Connections.
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+
+  // Abonnement aux notifications : lecture libre (elle dit seulement
+  // « abonné ou non »), mais ÉCRITURE seulement sur une liaison chiffrée
+  // ET authentifiée. Par défaut, la pile l'autorise sans chiffrement.
+  ble_gatts_set_clt_cfg_perm_flags(BLE_ATT_F_READ | BLE_ATT_F_WRITE |
+                                   BLE_ATT_F_WRITE_ENC | BLE_ATT_F_WRITE_AUTHEN);
 
   liaison::serveur = NimBLEDevice::createServer();
   liaison::serveur->setCallbacks(new RappelsServeur());
