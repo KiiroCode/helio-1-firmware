@@ -29,6 +29,9 @@
 //  Comment l'appairage est protégé :
 //   1) LE Secure Connections (échange de clés ECDH) + protection contre
 //      l'homme du milieu (MITM) : setSecurityAuth(true, true, true).
+//      Le mode « Secure Connections uniquement » est imposé : l'ancien
+//      appairage « legacy », dont le code peut être retrouvé à partir
+//      d'un enregistrement radio, est refusé.
 //   2) Le CubeSat a un écran mais pas de clavier : DISPLAY_ONLY. Il
 //      AFFICHE un code à 6 chiffres, l'iPhone le fait SAISIR.
 //   3) Le code est tiré au hasard à chaque ouverture de la fenêtre
@@ -259,6 +262,12 @@ inline void liaisonDemarrer() {
   // Sécurité : bonding (on mémorise la station), MITM, Secure Connections.
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+
+  // Secure Connections UNIQUEMENT : setSecurityAuth() ne fait que le
+  // PROPOSER. Sans cette ligne, un téléphone qui demande l'appairage
+  // « legacy » serait accepté. Avec elle, la pile refuse l'appairage et
+  // exige une clé de chiffrement de 128 bits.
+  ble_hs_cfg.sm_sc_only = 1;
 
   // Abonnement aux notifications : lecture libre (elle dit seulement
   // « abonné ou non »), mais ÉCRITURE seulement sur une liaison chiffrée
