@@ -68,6 +68,7 @@ bool     batterieDejaSignalee = false;
 void entrerSafe(uint8_t cause) {
   bool nouvelleCause = (etat.causesSafe & cause) == 0;
   etat.causesSafe |= cause;
+  sauverSafe(etat.causesSafe);               // le safe mode survivra à une coupure
   if (etat.mode != Mode::SAFE) {
     etat.mode = Mode::SAFE;
     panneauxReplier();                       // on protège les panneaux
@@ -82,6 +83,16 @@ void entrerDeploiement() {
   etat.mode = Mode::DEPLOIEMENT;
   panneauxDeployer();
   LOG("[mode] DEPLOIEMENT\n");
+}
+
+// Quitte le safe mode. `par` est noté dans le journal :
+// 0 = ordre de la station sol, 1 = moniteur série (essais).
+void sortirSafe(uint8_t par) {
+  etat.causesSafe = 0;
+  sauverSafe(0);                             // sinon on y retournerait au prochain démarrage
+  batterieDejaSignalee = false;
+  journaliser(Evt::SAFE_SORTIE, par);
+  entrerDeploiement();
 }
 
 // Causes de safe mode qui sont ENCORE vraies en ce moment. On ne peut
@@ -119,10 +130,7 @@ void executerCommande(const Commande& cmd) {
       // Seule la station sol peut sortir le CubeSat du safe mode, et
       // seulement si plus aucune anomalie n'est présente.
       if (etat.mode == Mode::SAFE && causesToujoursActives() == 0) {
-        etat.causesSafe = 0;
-        batterieDejaSignalee = false;
-        journaliser(Evt::SAFE_SORTIE);
-        entrerDeploiement();
+        sortirSafe(0);
         acceptee = true;
       }
       break;
@@ -222,7 +230,7 @@ void commandesSerie() {
     case 'v': etat.pointage = (etat.pointage == Pointage::LUMIERE) ? Pointage::SOLEIL_VIRTUEL : Pointage::LUMIERE;
               if (etat.pointage == Pointage::LUMIERE) panneauxRelancerBalayage();
               break;
-    case 'x': if (etat.mode == Mode::SAFE) { etat.causesSafe = 0; entrerDeploiement(); } break;
+    case 'x': if (etat.mode == Mode::SAFE) sortirSafe(1); break;
   }
 #endif
 }
@@ -307,6 +315,8 @@ void loop() {
     case Mode::DEMARRAGE:
       if (maintenant - debutDemarrage > ECRAN_DEMARRAGE_MS) {
         if (etat.couvercleOuvert) etat.causesSafe |= Cause::COUVERCLE;
+        // causesSafe peut déjà contenir des causes relues en flash : le
+        // safe mode en cours avant une coupure reprend ici.
         if (etat.causesSafe) {
           uint8_t c = etat.causesSafe;
           etat.causesSafe = 0;

@@ -27,7 +27,7 @@ enum class Evt : uint8_t {
   DEMARRAGE         = 1,  // détail = cause du reset (esp_reset_reason)
   DEPLOIEMENT_FINI  = 2,
   SAFE_ENTREE       = 3,  // détail = drapeaux Cause::
-  SAFE_SORTIE       = 4,
+  SAFE_SORTIE       = 4,  // détail : 0 = ordre de la station sol, 1 = moniteur série (essais)
   COUVERCLE_OUVERT  = 5,
   COUVERCLE_FERME   = 6,
   APPAIRAGE_OUVERT  = 7,
@@ -64,6 +64,7 @@ struct __attribute__((packed)) Journal {
 
 inline Preferences prefs;   // accès à la mémoire non volatile
 inline Journal journal;      // copie en RAM du journal
+inline uint8_t safeSauve = 0; // causes de safe mode actuellement écrites en flash
 
 // Ouvre l'espace de stockage "cubesat" et recharge ce qui y était.
 inline void journalDemarrer() {
@@ -75,6 +76,13 @@ inline void journalDemarrer() {
 
   // Dernier compteur de commande accepté (protection anti-rejeu).
   etat.dernierCompteur = prefs.getUShort("cpt", 0);
+
+  // Causes de safe mode encore en cours au moment de la coupure. Sans
+  // cela, il suffisait de débrancher le CubeSat pour sortir du safe mode
+  // sans passer par la station sol.
+  safeSauve = prefs.getUChar("safe", 0);
+  etat.causesSafe = safeSauve;
+  if (safeSauve) LOG("[journal] safe mode en cours avant la coupure (causes 0x%02X)\n", safeSauve);
 
   // Le journal est stocké comme un bloc d'octets ("blob").
   journal = Journal{};   // remet tout à zéro avant de relire la flash
@@ -100,9 +108,18 @@ inline void sauverCompteur(uint16_t c) {
   prefs.putUShort("cpt", c);
 }
 
+// Sauvegarde les causes de safe mode (0 = plus en safe mode), pour
+// qu'une coupure d'alimentation ne fasse pas sortir du safe mode.
+inline void sauverSafe(uint8_t causes) {
+  if (causes == safeSauve) return;   // déjà en flash : on n'use pas la mémoire pour rien
+  safeSauve = causes;
+  prefs.putUChar("safe", causes);
+}
+
 // Efface TOUT ce que le CubeSat a mémorisé (reset usine).
 inline void effacerMemoire() {
   prefs.clear();
+  safeSauve = 0;
   // La flash est vide, mais la copie du journal en RAM contient encore
   // l'ancien historique : le prochain journaliser() la réécrirait en
   // entier dans la flash. On la remet donc à zéro elle aussi.
