@@ -44,7 +44,17 @@ namespace boitier {
 inline void boitierDemarrer() {
   pinMode(PIN_COUVERCLE, INPUT_PULLUP);
   pinMode(PIN_BOUTON_BOOT, INPUT_PULLUP);
-  etat.couvercleOuvert = digitalRead(PIN_COUVERCLE) == HIGH;
+  // État de départ : on ne se fie pas à une seule lecture (un rebond au
+  // démarrage effacerait les clés pour rien). « Ouvert » seulement si
+  // 10 lectures sur 50 ms le disent toutes. Si le couvercle est en train
+  // de bouger, on part de « fermé » et l'anti-rebond de loop() verra
+  // l'ouverture comme une transition normale.
+  bool ouvert = true;
+  for (int i = 0; i < 10; i++) {
+    if (digitalRead(PIN_COUVERCLE) == LOW) ouvert = false;
+    delay(5);                                    // setup() seulement : pas dans loop()
+  }
+  etat.couvercleOuvert = ouvert;
   boitier::couvercleLu = etat.couvercleOuvert;
   boitier::couvercleDepuis = millis();
 }

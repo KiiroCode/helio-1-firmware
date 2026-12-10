@@ -265,6 +265,16 @@ void setup() {
   panneauxDemarrer();
   liaisonDemarrer();
 
+  // Boîtier déjà ouvert à la mise sous tension (ouvert pendant que le
+  // CubeSat était éteint) : il n'y aura pas de transition « fermé ->
+  // ouvert » dans loop(), on applique donc la même réaction ici, après
+  // liaisonDemarrer() qui initialise le Bluetooth. Le safe mode suivra à
+  // la fin du DEMARRAGE (voir loop()).
+  if (etat.couvercleOuvert) {
+    journaliser(Evt::COUVERCLE_OUVERT);
+    if (!MODE_DEV) liaisonEffacerCles();
+  }
+
   // Un redémarrage après un plantage ou une chute de tension n'est pas
   // normal : on finira le démarrage en safe mode.
   esp_reset_reason_t r = esp_reset_reason();
