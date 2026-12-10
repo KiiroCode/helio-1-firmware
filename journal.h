@@ -17,6 +17,8 @@
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include "config.h"
 #include "etat.h"
 
@@ -66,8 +68,31 @@ inline Preferences prefs;   // accès à la mémoire non volatile
 inline Journal journal;      // copie en RAM du journal
 inline uint8_t safeSauve = 0; // causes de safe mode actuellement écrites en flash
 
+// ---------------------------------------------------------------------
+//  Verrou du journal et de la mémoire
+// ---------------------------------------------------------------------
+//  Les rappels Bluetooth (liaison.h) tournent dans une AUTRE tâche que
+//  loop(), plus prioritaire : ils peuvent l'interrompre à tout moment,
+//  même au milieu de journaliser(). Si les deux écrivent en même temps,
+//  une entrée du journal est écrasée ou à moitié écrite (on pourrait
+//  perdre la trace d'une ouverture du boîtier, par exemple).
+//  Le verrou (un « mutex » FreeRTOS) garantit qu'une seule tâche à la
+//  fois touche au journal, aux compteurs en flash et à la commande reçue.
+//
+//  Utilisation : `Verrou v;` au début d'un bloc { }. Le verrou est pris
+//  là, et rendu automatiquement à la fin du bloc (même après un return).
+//  Ne jamais appeler une fonction qui prend le verrou en le tenant déjà :
+//  la tâche s'attendrait elle-même pour toujours.
+inline SemaphoreHandle_t verrouMemoire = nullptr;
+
+struct Verrou {
+  Verrou()  { xSemaphoreTake(verrouMemoire, portMAX_DELAY); }
+  ~Verrou() { xSemaphoreGive(verrouMemoire); }
+};
+
 // Ouvre l'espace de stockage "cubesat" et recharge ce qui y était.
 inline void journalDemarrer() {
+  verrouMemoire = xSemaphoreCreateMutex();  // avant tout journaliser()
   prefs.begin("cubesat", false);  // false = lecture ET écriture
 
   // Compteur de démarrages : +1 à chaque mise sous tension ou reset.
@@ -92,6 +117,7 @@ inline void journalDemarrer() {
 
 // Ajoute un événement et le sauvegarde tout de suite en flash.
 inline void journaliser(Evt code, uint8_t detail = 0) {
+  Verrou v;
   Entree& e = journal.entrees[journal.prochaine];
   e.demarrage = etat.nbDemarrages;
   e.secondes  = millis() / 1000;
@@ -104,6 +130,7 @@ inline void journaliser(Evt code, uint8_t detail = 0) {
 
 // Sauvegarde le compteur de la dernière commande acceptée.
 inline void sauverCompteur(uint16_t c) {
+  Verrou v;
   etat.dernierCompteur = c;
   prefs.putUShort("cpt", c);
 }
@@ -111,6 +138,7 @@ inline void sauverCompteur(uint16_t c) {
 // Sauvegarde les causes de safe mode (0 = plus en safe mode), pour
 // qu'une coupure d'alimentation ne fasse pas sortir du safe mode.
 inline void sauverSafe(uint8_t causes) {
+  Verrou v;
   if (causes == safeSauve) return;   // déjà en flash : on n'use pas la mémoire pour rien
   safeSauve = causes;
   prefs.putUChar("safe", causes);
@@ -118,6 +146,7 @@ inline void sauverSafe(uint8_t causes) {
 
 // Efface TOUT ce que le CubeSat a mémorisé (reset usine).
 inline void effacerMemoire() {
+  Verrou v;
   prefs.clear();
   safeSauve = 0;
   // La flash est vide, mais la copie du journal en RAM contient encore

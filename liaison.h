@@ -269,7 +269,9 @@ class RappelsCommande : public NimBLECharacteristicCallbacks {
     }
     sauverCompteur(cmd.compteur);
 
-    // Commande valide : on la confie à la boucle principale.
+    // Commande valide : on la confie à la boucle principale (sous verrou :
+    // loop() peut être en train de lire la précédente).
+    Verrou v;
     liaison::commande = cmd;
     liaison::commandeEnAttente = true;
   }
@@ -369,7 +371,11 @@ inline void liaisonMettreAJour() {
   t.dernierCompteur = etat.dernierCompteur;
 
   liaison::chrTelemetrie->setValue(reinterpret_cast<uint8_t*>(&t), sizeof(t));
-  liaison::chrJournal->setValue(reinterpret_cast<uint8_t*>(&journal), sizeof(journal));
+  // Copie du journal prise sous verrou (un rappel Bluetooth peut y écrire
+  // au même moment), puis envoyée à la pile une fois le verrou rendu.
+  Journal copie;
+  { Verrou v; copie = journal; }
+  liaison::chrJournal->setValue(reinterpret_cast<uint8_t*>(&copie), sizeof(copie));
   // On ne notifie que sur une liaison vérifiée. L'abonnement est déjà
   // protégé (voir liaisonDemarrer), mais un abonnement mémorisé avec une
   // clé pourrait être restauré par la pile : on ne compte pas que sur elle.
@@ -378,7 +384,8 @@ inline void liaisonMettreAJour() {
 
 // Renvoie true (et remplit `cmd`) si une commande attend d'être exécutée.
 inline bool liaisonCommandeRecue(Commande& cmd) {
-  if (!liaison::commandeEnAttente) return false;
+  if (!liaison::commandeEnAttente) return false;   // cas habituel : rien, sans prendre le verrou
+  Verrou v;
   cmd = liaison::commande;
   liaison::commandeEnAttente = false;
   return true;
