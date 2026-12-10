@@ -36,6 +36,8 @@
 //      AFFICHE un code à 6 chiffres, l'iPhone le fait SAISIR.
 //   3) Le code est tiré au hasard à chaque ouverture de la fenêtre
 //      (appui court sur BOOT, 60 s). Jamais de code fixe dans le code.
+//      Et un code ne sert qu'à UNE tentative : réussie ou ratée, la
+//      fenêtre se referme (il faut rappuyer sur BOOT pour réessayer).
 //   4) Hors fenêtre, le CubeSat fournit un code aléatoire qu'il
 //      n'affiche pas : personne ne peut le deviner, l'appairage échoue.
 //      Et s'il réussissait quand même, il serait annulé.
@@ -163,6 +165,9 @@ class RappelsServeur : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int raison) override {
     liaison::connexion = 0xFFFF;
     etat.stationConnectee = false;
+    // Appairage interrompu en cours de route (l'appareil a coupé avant la
+    // fin) : le code a pu servir à une tentative, on ferme la fenêtre.
+    if (liaison::appairageEnCours) liaisonFermerFenetre();
     liaison::appairageEnCours = false;
     liaison::appairageHorsFenetre = false;
     LOG("[ble] deconnexion (raison %d)\n", raison);
@@ -186,6 +191,15 @@ class RappelsServeur : public NimBLEServerCallbacks {
 
   // Appelée à la fin d'un appairage OU d'une reconnexion chiffrée.
   void onAuthenticationComplete(NimBLEConnInfo& info) override {
+    // 0) Un code d'appairage ne sert qu'à UNE tentative, réussie ou non.
+    //    Avec la saisie d'un code (« passkey entry »), le code est vérifié
+    //    bit par bit : un essai raté apprend à l'attaquant une partie du
+    //    code, et un échange complet enregistré à la radio permet de le
+    //    retrouver. Si le même code restait valable, une vingtaine
+    //    d'essais suffiraient à le reconstituer. On ferme donc la fenêtre
+    //    après chaque tentative ; il faudra rappuyer sur BOOT.
+    if (liaison::appairageEnCours) liaisonFermerFenetre();
+
     // 1) La liaison doit être chiffrée ET authentifiée (code saisi).
     //    Un appairage « Just Works » (sans code) n'est pas authentifié.
     if (!info.isEncrypted() || !info.isAuthenticated()) {
@@ -211,8 +225,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
         liaison::serveur->disconnect(info.getConnHandle());
         return;
       }
-      journaliser(Evt::APPAIRAGE_REUSSI);
-      liaisonFermerFenetre();                   // une station à la fois
+      journaliser(Evt::APPAIRAGE_REUSSI);       // (fenêtre déjà fermée à l'étape 0)
     }
     LOG("[ble] liaison chiffree et authentifiee\n");
   }
