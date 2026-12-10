@@ -203,6 +203,11 @@ class RappelsServeur : public NimBLEServerCallbacks {
     // 1) La liaison doit être chiffrée ET authentifiée (code saisi).
     //    Un appairage « Just Works » (sans code) n'est pas authentifié.
     if (!info.isEncrypted() || !info.isAuthenticated()) {
+      // Chiffré sans code (« Just Works ») : la pile NimBLE n'exige pas la
+      // protection MITM (BLE_SM_LVL = 0), elle a donc accepté l'appairage
+      // et déjà mémorisé les clés. Il faut les effacer : sinon elles
+      // prennent la place des vraies stations (3 clés au plus).
+      if (info.isEncrypted() && info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
       journaliser(Evt::APPAIRAGE_REFUSE, 3);
       liaison::serveur->disconnect(info.getConnHandle());
       return;
