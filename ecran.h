@@ -47,13 +47,16 @@ inline void ecranMessage(const char* titre, const char* texte, uint32_t dureeMs)
   ecran::finMessage = millis() + dureeMs;
 }
 
-// Bandeau jaune du haut : un titre, et « BLE » si une station est connectée.
+// Bandeau jaune du haut : un titre, et « BLE » si une station de
+// confiance est connectée, « BLE? » si un appareil est connecté mais pas
+// (encore) authentifié.
 inline void dessinerBandeau(const char* titre) {
   Adafruit_SSD1306& d = ecran::oled;
   d.setTextSize(1);
   d.setCursor(0, 4);
   d.print(titre);
-  if (etat.stationConnectee) { d.setCursor(110, 4); d.print("BLE"); }
+  if (etat.stationAuthentifiee)   { d.setCursor(110, 4); d.print("BLE"); }
+  else if (etat.stationConnectee) { d.setCursor(104, 4); d.print("BLE?"); }
 }
 
 inline void dessinerDemarrage() {

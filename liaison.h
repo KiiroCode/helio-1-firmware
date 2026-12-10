@@ -102,6 +102,7 @@ namespace liaison {
   inline NimBLECharacteristic* chrJournal = nullptr;
   inline uint16_t connexion = 0xFFFF;        // identifiant de la connexion en cours
   inline uint32_t prochaineTelemetrie = 0;
+  inline uint32_t connecteDepuis = 0;        // début de la connexion en cours (millis)
 
   // Drapeaux posés pendant un appairage (voir onPassKeyDisplay).
   inline bool appairageEnCours = false;
@@ -156,6 +157,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
     liaison::connexion = info.getConnHandle();
     etat.stationConnectee = true;
     etat.stationAuthentifiee = false;          // pas avant onAuthenticationComplete()
+    liaison::connecteDepuis = millis();
     LOG("[ble] connexion\n");
     // On demande tout de suite le chiffrement : une station déjà
     // appairée le rétablit sans rien demander, une nouvelle doit
@@ -332,6 +334,16 @@ inline void liaisonDemarrer() {
 inline void liaisonMettreAJour() {
   // La fenêtre d'appairage se referme toute seule au bout de 60 s.
   if (etat.fenetreAppairage && millis() > etat.finFenetreMs) liaisonFermerFenetre();
+
+  // Le CubeSat n'accepte qu'UNE connexion à la fois (il cesse d'émettre sa
+  // publicité une fois connecté). Un appareil qui se connecte sans jamais
+  // s'authentifier bloquerait donc la vraie station : on le coupe.
+  if (etat.stationConnectee && !etat.stationAuthentifiee
+      && millis() - liaison::connecteDepuis > DELAI_AUTHENTIFICATION_MS) {
+    LOG("[ble] connexion jamais authentifiee : coupee\n");
+    liaison::connecteDepuis = millis();      // on ne redemande pas à chaque tour, le temps que la pile coupe
+    liaisonDeconnecter();
+  }
 
   if (millis() < liaison::prochaineTelemetrie) return;
   liaison::prochaineTelemetrie = millis() + TELEMETRIE_PERIODE_MS;

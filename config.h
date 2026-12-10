@@ -115,6 +115,7 @@ constexpr uint32_t APPUI_RESET_MS        = 10000; // appui BOOT ≥ 10 s : arme 
 constexpr uint32_t RESET_RETOURNEMENT_MS = 3000;  // puis cube retourné pendant 3 s
 constexpr uint32_t RESET_DELAI_MAX_MS    = 8000;  // délai pour retourner le cube
 constexpr uint32_t FENETRE_APPAIRAGE_MS  = 60000; // fenêtre d'appairage : 60 s
+constexpr uint32_t DELAI_AUTHENTIFICATION_MS = 60000; // connecté sans s'authentifier : coupé au bout de 60 s
 constexpr uint8_t  APPAREILS_MAX         = 2;     // stations sol appairées au maximum
 constexpr uint32_t ECRAN_DEMARRAGE_MS    = 2000;  // durée de l'écran de démarrage
 
