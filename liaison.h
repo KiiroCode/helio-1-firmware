@@ -155,6 +155,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     liaison::connexion = info.getConnHandle();
     etat.stationConnectee = true;
+    etat.stationAuthentifiee = false;          // pas avant onAuthenticationComplete()
     LOG("[ble] connexion\n");
     // On demande tout de suite le chiffrement : une station déjà
     // appairée le rétablit sans rien demander, une nouvelle doit
@@ -165,6 +166,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int raison) override {
     liaison::connexion = 0xFFFF;
     etat.stationConnectee = false;
+    etat.stationAuthentifiee = false;
     // Appairage interrompu en cours de route (l'appareil a coupé avant la
     // fin) : le code a pu servir à une tentative, on ferme la fenêtre.
     if (liaison::appairageEnCours) liaisonFermerFenetre();
@@ -232,6 +234,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
       }
       journaliser(Evt::APPAIRAGE_REUSSI);       // (fenêtre déjà fermée à l'étape 0)
     }
+    etat.stationAuthentifiee = true;
     LOG("[ble] liaison chiffree et authentifiee\n");
   }
 };
@@ -355,7 +358,10 @@ inline void liaisonMettreAJour() {
 
   liaison::chrTelemetrie->setValue(reinterpret_cast<uint8_t*>(&t), sizeof(t));
   liaison::chrJournal->setValue(reinterpret_cast<uint8_t*>(&journal), sizeof(journal));
-  if (etat.stationConnectee) liaison::chrTelemetrie->notify();
+  // On ne notifie que sur une liaison vérifiée. L'abonnement est déjà
+  // protégé (voir liaisonDemarrer), mais un abonnement mémorisé avec une
+  // clé pourrait être restauré par la pile : on ne compte pas que sur elle.
+  if (etat.stationAuthentifiee) liaison::chrTelemetrie->notify();
 }
 
 // Renvoie true (et remplit `cmd`) si une commande attend d'être exécutée.

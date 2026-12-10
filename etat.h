@@ -66,7 +66,8 @@ struct EtatCubeSat {
   bool     fenetreAppairage = false; // fenêtre de 60 s ouverte ?
   uint32_t codeAppairage = 0;        // code à 6 chiffres affiché pendant la fenêtre
   uint32_t finFenetreMs = 0;         // quand la fenêtre se referme (millis)
-  bool     stationConnectee = false;
+  bool     stationConnectee = false;   // un appareil est connecté (pas forcément de confiance)
+  bool     stationAuthentifiee = false;// ...et sa liaison est chiffrée ET authentifiée
 
   // Compteurs persistants (gardés en mémoire non volatile)
   uint16_t nbDemarrages = 0;
