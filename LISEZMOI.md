@@ -6,7 +6,7 @@
 3. Bibliothèques (Croquis › Inclure une bibliothèque › Gérer les bibliothèques) :
    NimBLE-Arduino **2.x** (h2zero), Adafruit SSD1306, Adafruit GFX Library,
    Adafruit MPU6050, Adafruit Unified Sensor, ESP32Servo, BH1750 (Christopher Laws).
-4. Ouvrir `CubeSat.ino` : les autres fichiers `.h` apparaissent en onglets.
+4. Ouvrir `cubesat_v2.ino` : les autres fichiers `.h` apparaissent en onglets.
 
 ## Premier essai sur table, sans batterie
 - Dans `config.h` : `SURVEILLER_BATTERIE = false` (sinon : safe mode immédiat).

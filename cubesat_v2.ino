@@ -1,5 +1,5 @@
 // =====================================================================
-//  CubeSat.ino — Programme principal du CubeSat de bureau
+//  cubesat_v2.ino — Programme principal du CubeSat de bureau (version 2)
 // ---------------------------------------------------------------------
 //  Carte : ESP32-C3 SuperMini (Arduino IDE : « ESP32C3 Dev Module »,
 //          Outils › USB CDC On Boot › Enabled).
