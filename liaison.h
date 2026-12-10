@@ -104,6 +104,11 @@ namespace liaison {
   inline uint32_t prochaineTelemetrie = 0;
   inline uint32_t connecteDepuis = 0;        // début de la connexion en cours (millis)
 
+  // Dernier refus « sans code » écrit dans le journal (voir journaliserRefusSansCode).
+  inline bool     refusDejaJournalise = false;
+  inline uint32_t dernierRefusJournalise = 0;
+  inline uint16_t refusNonJournalises = 0;
+
   // Drapeaux posés pendant un appairage (voir onPassKeyDisplay).
   inline bool appairageEnCours = false;
   inline bool appairageHorsFenetre = false;
@@ -147,6 +152,26 @@ inline void liaisonEffacerCles() {
   NimBLEDevice::deleteAllBonds();
   journaliser(Evt::CLES_EFFACEES);
   LOG("[ble] tous les appairages sont effaces\n");
+}
+
+// Journalise un appairage refusé « sans code » (code faux, Just Works...).
+// N'importe quel appareil à portée peut en provoquer autant qu'il veut,
+// sans rien connaître. Le journal n'a que 16 cases : 16 essais ratés
+// suffiraient à effacer la trace d'une ouverture du boîtier, et chaque
+// écriture use la flash. On en écrit donc au plus un par minute ; les
+// autres sont seulement comptés (visibles sur le moniteur série).
+inline void journaliserRefusSansCode() {
+  uint32_t maintenant = millis();
+  if (liaison::refusDejaJournalise
+      && maintenant - liaison::dernierRefusJournalise < JOURNAL_REFUS_INTERVALLE_MS) {
+    liaison::refusNonJournalises++;
+    LOG("[ble] appairage refuse (non journalise, %u depuis le dernier)\n", liaison::refusNonJournalises);
+    return;
+  }
+  liaison::refusDejaJournalise = true;
+  liaison::dernierRefusJournalise = maintenant;
+  liaison::refusNonJournalises = 0;
+  journaliser(Evt::APPAIRAGE_REFUSE, 3);
 }
 
 // ---------------------------------------------------------------------
@@ -212,7 +237,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
       // et déjà mémorisé les clés. Il faut les effacer : sinon elles
       // prennent la place des vraies stations (3 clés au plus).
       if (info.isEncrypted() && info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
-      journaliser(Evt::APPAIRAGE_REFUSE, 3);
+      journaliserRefusSansCode();
       liaison::serveur->disconnect(info.getConnHandle());
       return;
     }
