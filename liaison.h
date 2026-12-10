@@ -42,6 +42,11 @@
 //      n'affiche pas : personne ne peut le deviner, l'appairage échoue.
 //      Et s'il réussissait quand même, il serait annulé.
 //   5) Deux stations appairées au maximum.
+//   6) Un appairage « Just Works » (sans code) est refusé ET ses clés,
+//      que la pile avait déjà mémorisées, sont effacées.
+//   7) Un appareil connecté qui ne s'authentifie pas est coupé au bout
+//      de 60 s : il ne peut pas bloquer la seule connexion possible.
+//      Les notifications ne partent que vers une station authentifiée.
 //
 //  Comment les commandes sont protégées :
 //   - le chiffrement de la liaison empêche de les lire ou de les forger ;

@@ -1,4 +1,4 @@
-# CubeSat — firmware Arduino
+# CubeSat — firmware Arduino (version 2)
 
 ## Installer
 1. Arduino IDE 2 + paquet **esp32 by Espressif Systems** (version 3.x).
@@ -7,6 +7,23 @@
    NimBLE-Arduino **2.x** (h2zero), Adafruit SSD1306, Adafruit GFX Library,
    Adafruit MPU6050, Adafruit Unified Sensor, ESP32Servo, BH1750 (Christopher Laws).
 4. Ouvrir `cubesat_v2.ino` : les autres fichiers `.h` apparaissent en onglets.
+
+## Version 2 : ce qui change à l'usage
+La version 2 corrige les failles relevées par la revue du 10/12/2026
+(un commit par correction, voir `git log`). Formats inchangés : la station
+sol n'a pas besoin d'être modifiée.
+- **Le safe mode survit à une coupure** : débrancher puis rebrancher ne
+  suffit plus à en sortir. Il faut l'ordre « Sortir du safe mode » de la
+  station sol (ou `x` sur le moniteur série en `MODE_DEV 1`).
+- **Boîtier ouvert à la mise sous tension** : traité comme une ouverture
+  (journal + effacement des clés en `MODE_DEV 0`), puis safe mode.
+- **Un code d'appairage = un seul essai** : après une faute de frappe (ou
+  un essai d'un autre appareil), la fenêtre se ferme. Rappuyer sur BOOT
+  pour obtenir un nouveau code.
+- **Écran** : « BLE » = station authentifiée ; « BLE? » = appareil connecté
+  mais pas authentifié (il sera coupé au bout de 60 s).
+- Les appairages ratés ne sont journalisés qu'une fois par minute au plus
+  (les autres sont comptés sur le moniteur série).
 
 ## Premier essai sur table, sans batterie
 - Dans `config.h` : `SURVEILLER_BATTERIE = false` (sinon : safe mode immédiat).
