@@ -18,8 +18,9 @@ sol n'a pas besoin d'être modifiée.
 - **Boîtier ouvert à la mise sous tension** : traité comme une ouverture
   (journal + effacement des clés en `MODE_DEV 0`), puis safe mode.
 - **Un code à chaque connexion** (pas de bonding) : aucune clé n'est
-  mémorisée. Après une déconnexion ou une perte de signal, appui court sur
-  BOOT puis saisie du nouveau code affiché. Les clés d'un ancien firmware sont
+  mémorisée. Après une déconnexion ou une perte de signal, il faut un
+  nouveau code. Les deux ordres marchent : BOOT puis connexion, ou
+  connexion puis BOOT (l'écran affiche « Appui BOOT » ; 25 s pour appuyer). Les clés d'un ancien firmware sont
   effacées au démarrage : sur l'iPhone, Réglages › Bluetooth › CubeSat ›
   « Oublier cet appareil », une seule fois après la mise à jour.
 - **Un code d'appairage = un seul essai** : après une faute de frappe (ou

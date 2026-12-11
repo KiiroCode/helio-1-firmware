@@ -82,6 +82,18 @@ inline void dessinerAppairage() {
   d.setCursor(0, 56);  d.printf("Fin dans %lu s", (unsigned long)reste);
 }
 
+// Un appareil demande un code alors que la fenêtre est fermée : un appui
+// sur BOOT affichera le code qu'il attend (voir liaison.h).
+inline void dessinerDemandeAppairage() {
+  Adafruit_SSD1306& d = ecran::oled;
+  dessinerBandeau("APPAIRAGE");
+  d.setTextSize(1);
+  d.setCursor(0, 18);  d.print("Un appareil demande");
+  d.setCursor(0, 28);  d.print("un code.");
+  d.setTextSize(2);
+  d.setCursor(0, 44);  d.print("Appui BOOT");
+}
+
 inline void dessinerSafe() {
   Adafruit_SSD1306& d = ecran::oled;
   dessinerBandeau("SAFE MODE");
@@ -145,6 +157,8 @@ inline void ecranMettreAJour() {
     d.print(ecran::texteMessage);
   } else if (calibration::actif) {
     dessinerCalibration();
+  } else if (etat.appairageDemande && !etat.fenetreAppairage) {
+    dessinerDemandeAppairage();
   } else if (etat.fenetreAppairage) {
     dessinerAppairage();
   } else if (etat.mode == Mode::DEMARRAGE) {

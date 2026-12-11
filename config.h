@@ -176,6 +176,9 @@ constexpr uint32_t APPUI_RESET_MS        = 10000; // appui BOOT ≥ 10 s : arme 
 constexpr uint32_t RESET_RETOURNEMENT_MS = 3000;  // puis cube retourné pendant 3 s
 constexpr uint32_t RESET_DELAI_MAX_MS    = 8000;  // délai pour retourner le cube
 constexpr uint32_t FENETRE_APPAIRAGE_MS  = 60000; // fenêtre d'appairage : 60 s
+// Connexion AVANT l'appui sur BOOT : le code attendu par l'appareil reste
+// révélable par BOOT pendant 25 s (le téléphone abandonne vers 30 s).
+constexpr uint32_t ATTENTE_BOOT_MS       = 25000;
 constexpr uint32_t DELAI_AUTHENTIFICATION_MS = 60000; // connecté sans s'authentifier : coupé au bout de 60 s
 constexpr uint32_t JOURNAL_REFUS_INTERVALLE_MS = 60000; // au plus 1 « appairage refusé (sans code) » journalisé par minute
 constexpr uint32_t ECRAN_DEMARRAGE_MS    = 2000;  // durée de l'écran de démarrage

@@ -126,6 +126,18 @@ namespace liaison {
   inline bool appairageEnCours = false;
   inline bool appairageHorsFenetre = false;
 
+  // Code « en attente » : l'appairage a commencé alors que la fenêtre était
+  // fermée (on s'est connecté AVANT d'appuyer sur BOOT). La pile Bluetooth
+  // exige le code tout de suite : on le tire au hasard et on le lui donne,
+  // mais on ne l'AFFICHE qu'à l'appui sur BOOT (dans les ATTENTE_BOOT_MS).
+  // Sans BOOT, personne ne le voit : l'appairage échoue.
+  // Ces variables sont partagées entre la tâche Bluetooth et loop() :
+  // on les lit et on les écrit sous verrou (section critique, très courte).
+  inline bool         codeEnAttente = false;
+  inline uint32_t     codeAttendu = 0;
+  inline uint32_t     codeEnAttenteDepuis = 0;
+  inline portMUX_TYPE verrouCode = portMUX_INITIALIZER_UNLOCKED;
+
   // Commande validée, en attente d'exécution par la boucle principale.
   // On n'exécute RIEN dans les fonctions de rappel Bluetooth : elles
   // tournent dans une autre tâche, et doivent rendre la main vite.
@@ -141,17 +153,40 @@ extern "C" void ble_gatts_set_clt_cfg_perm_flags(uint8_t flags);
 // ---------------------------------------------------------------------
 //  Fenêtre d'appairage
 // ---------------------------------------------------------------------
+// Oublie le code en attente (appairage fini, coupé, ou BOOT jamais appuyé).
+inline void liaisonOublierCodeEnAttente() {
+  portENTER_CRITICAL(&liaison::verrouCode);
+  liaison::codeEnAttente = false;
+  liaison::codeAttendu = 0;
+  etat.appairageDemande = false;
+  portEXIT_CRITICAL(&liaison::verrouCode);
+}
+
+// Appui court sur BOOT. Si un appareil attend déjà un code (connexion
+// avant BOOT), on affiche CE code-là ; sinon on en tire un nouveau.
 inline void liaisonOuvrirFenetre() {
-  etat.codeAppairage = esp_random() % 1000000;   // nouveau code, au hasard
+  bool repondADemande = false;
+  portENTER_CRITICAL(&liaison::verrouCode);
+  if (liaison::codeEnAttente) {
+    etat.codeAppairage = liaison::codeAttendu;   // le code que l'appareil attend
+    liaison::codeEnAttente = false;
+    liaison::appairageHorsFenetre = false;      // révélé par un appui sur BOOT : légitime
+    etat.appairageDemande = false;
+    repondADemande = true;
+  } else {
+    etat.codeAppairage = esp_random() % 1000000; // nouveau code, au hasard
+  }
   etat.fenetreAppairage = true;
+  portEXIT_CRITICAL(&liaison::verrouCode);
   etat.finFenetreMs = millis() + FENETRE_APPAIRAGE_MS;
   journaliser(Evt::APPAIRAGE_OUVERT);
-  LOG("[ble] fenetre d'appairage ouverte\n");
+  LOG("[ble] fenetre d'appairage ouverte%s\n", repondADemande ? " (code de l'appareil en attente)" : "");
 }
 
 inline void liaisonFermerFenetre() {
   etat.fenetreAppairage = false;
   etat.codeAppairage = 0;
+  liaisonOublierCodeEnAttente();
 }
 
 // Coupe la connexion en cours (si elle existe).
@@ -197,10 +232,12 @@ class RappelsServeur : public NimBLEServerCallbacks {
     etat.stationAuthentifiee = false;          // pas avant onAuthenticationComplete()
     liaison::connecteDepuis = millis();
     LOG("[ble] connexion\n");
-    // On demande tout de suite le chiffrement. Sans bonding, aucune clé
-    // n'existe d'une connexion à l'autre : CHAQUE connexion doit
-    // s'appairer, donc connaître le code de la fenêtre en cours.
-    NimBLEDevice::startSecurity(info.getConnHandle());
+    // On ne lance PAS l'appairage nous-mêmes : c'est la station qui le
+    // déclenche, en lisant une caractéristique protégée (sur iPhone, la
+    // fenêtre « Demande de jumelage » apparaît à ce moment). Sans bonding,
+    // aucune clé n'existe d'une connexion à l'autre : chaque connexion
+    // doit s'appairer pour lire quoi que ce soit, donc saisir un code.
+    // Un appareil qui ne s'appaire pas est coupé au bout de 60 s.
   }
 
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& info, int raison) override {
@@ -210,6 +247,7 @@ class RappelsServeur : public NimBLEServerCallbacks {
     // Appairage interrompu en cours de route (l'appareil a coupé avant la
     // fin) : le code a pu servir à une tentative, on ferme la fenêtre.
     if (liaison::appairageEnCours) liaisonFermerFenetre();
+    liaisonOublierCodeEnAttente();
     liaison::appairageEnCours = false;
     liaison::appairageHorsFenetre = false;
     // Défense en profondeur : si une clé avait quand même été mémorisée,
@@ -222,16 +260,36 @@ class RappelsServeur : public NimBLEServerCallbacks {
   // Appelée UNIQUEMENT pendant un nouvel appairage : la pile Bluetooth
   // demande le code à afficher. C'est donc ici qu'on sait si quelqu'un
   // essaie de s'appairer, et si la fenêtre est ouverte.
+  //  - fenêtre ouverte (BOOT avant la connexion) : le code affiché ;
+  //  - fenêtre fermée (connexion avant BOOT) : un code tiré au hasard,
+  //    mis « en attente ». Il ne s'affichera que si quelqu'un appuie sur
+  //    BOOT dans les ATTENTE_BOOT_MS (voir liaisonOuvrirFenetre) ; sinon
+  //    personne ne le voit et l'appairage échoue.
+  //  Cette fonction doit rendre la main tout de suite : elle tourne dans
+  //  la tâche Bluetooth, qui ne traiterait plus rien pendant une attente.
   uint32_t onPassKeyDisplay() override {
     liaison::appairageEnCours = true;
+    uint32_t code;
+    bool enAttente = false;
+    portENTER_CRITICAL(&liaison::verrouCode);
     if (etat.fenetreAppairage) {
       liaison::appairageHorsFenetre = false;
-      return etat.codeAppairage;                  // le code affiché à l'écran
+      code = etat.codeAppairage;                  // le code affiché à l'écran
+    } else {
+      code = esp_random() % 1000000;
+      liaison::codeAttendu = code;
+      liaison::codeEnAttente = true;
+      liaison::codeEnAttenteDepuis = millis();
+      liaison::appairageHorsFenetre = true;       // repasse à false si BOOT révèle le code
+      etat.appairageDemande = true;               // l'écran demande d'appuyer sur BOOT
+      enAttente = true;
     }
-    // Hors fenêtre : code aléatoire jamais affiché. Personne ne peut le
-    // saisir correctement, l'appairage échouera.
-    liaison::appairageHorsFenetre = true;
-    return esp_random() % 1000000;
+    portEXIT_CRITICAL(&liaison::verrouCode);
+    if (enAttente) {
+      LOG("[ble] demande d'appairage : appuyez sur BOOT pour afficher le code (%lu s)\n",
+          (unsigned long)(ATTENTE_BOOT_MS / 1000));
+    }
+    return code;
   }
 
   // Appelée à la fin d'un appairage OU d'une reconnexion chiffrée.
@@ -392,6 +450,14 @@ inline void liaisonDemarrer() {
 inline void liaisonMettreAJour() {
   // La fenêtre d'appairage se referme toute seule au bout de 60 s.
   if (etat.fenetreAppairage && millis() > etat.finFenetreMs) liaisonFermerFenetre();
+
+  // Code en attente jamais révélé (personne n'a appuyé sur BOOT) : on
+  // l'oublie. Un appui sur BOOT plus tard donnera un code neuf, que
+  // l'appareil n'attend pas : il faudra se reconnecter.
+  if (liaison::codeEnAttente && millis() - liaison::codeEnAttenteDepuis > ATTENTE_BOOT_MS) {
+    liaisonOublierCodeEnAttente();
+    LOG("[ble] BOOT non appuye a temps : code en attente oublie\n");
+  }
 
   // Le CubeSat n'accepte qu'UNE connexion à la fois (il cesse d'émettre sa
   // publicité une fois connecté). Un appareil qui se connecte sans jamais

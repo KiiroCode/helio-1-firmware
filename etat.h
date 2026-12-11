@@ -64,6 +64,7 @@ struct EtatCubeSat {
 
   // Bluetooth, mis à jour par liaison.h
   bool     fenetreAppairage = false; // fenêtre de 60 s ouverte ?
+  bool     appairageDemande = false; // un appareil attend un code : l'écran demande d'appuyer sur BOOT
   uint32_t codeAppairage = 0;        // code à 6 chiffres affiché pendant la fenêtre
   uint32_t finFenetreMs = 0;         // quand la fenêtre se referme (millis)
   bool     stationConnectee = false;   // un appareil est connecté (pas forcément de confiance)
