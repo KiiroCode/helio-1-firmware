@@ -336,6 +336,13 @@ void commandesSerie() {
 void setup() {
 #if MODE_DEV
   Serial.begin(115200);
+  // Port série USB intégré (USB CDC On Boot) : si le câble est branché au
+  // PC mais qu'AUCUN programme ne lit le port, chaque écriture attendait
+  // jusqu'à ~2 s (20 essais de 100 ms) avant d'abandonner. La boucle
+  // tombait à ~5 tours/s au lieu de ~320 : appuis sur BOOT manqués, écran
+  // figé, appairage ralenti. Délai 0 : si personne ne lit, le message est
+  // abandonné tout de suite, sans jamais bloquer le programme.
+  Serial.setTxTimeoutMs(0);
   delay(500);                    // laisse le temps au moniteur série de se connecter
 #endif
   LOG("\n=== CubeSat ===\n");
