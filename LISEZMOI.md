@@ -49,7 +49,10 @@ sa position avant tout mouvement.
 **Calibration (MODE_DEV 1, moniteur série, une touche puis Entrée) :**
 1. `c` : entrée en calibration. Les panneaux se replient, le suivi s'arrête,
    les ordres de la station sol sont refusés. Le servo 1 est choisi.
-2. `1` ou `2` : choisir le servo. Il se met à 0° et garde son signal.
+2. `1` ou `2` : choisir le servo. Il se met à 0° et garde son signal 3 s
+   (`CALIBRATION_TENUE_MS`), puis il est coupé : il ne force jamais plus de
+   3 s d'affilée. Chaque touche `1`, `2`, `+`, `-` ou `h` le réalimente pour 3 s.
+   L'autre servo se replie et reste coupé.
 3. S'il bourdonne, il force contre sa butée : `+` (ou `-`) déplace 0° de 10 µs.
    Recommencer jusqu'à ce qu'il se taise, panneau plaqué contre la face.
 4. `h` : le servo choisi va à 90°. Le panneau doit être horizontal. Sinon,

@@ -102,6 +102,12 @@ constexpr bool SERVO2_INVERSE = false;
 // le moniteur série affiche l'impulsion demandée ET l'impulsion envoyée.
 constexpr int CALIBRATION_PAS_US = 10;
 
+// Calibration : le servo choisi garde son signal au plus 3 s après être
+// arrivé (à 0° ou à 90°), puis il est coupé. S'il force contre une butée,
+// il ne force donc jamais plus de 3 s d'affilée (règle : jamais plus de 5 s).
+// Chaque touche 1, 2, +, - ou h le réalimente pour 3 s.
+constexpr uint32_t CALIBRATION_TENUE_MS = 3000;
+
 // Délai entre l'arrivée d'un servo en position repliée et la
 // coupure des impulsions (« détaché ») : le temps que le palonnier finisse sa course.
 constexpr uint32_t SERVO_DETACHE_APRES_MS = 500;

@@ -194,7 +194,7 @@ inline void servoDetacher(int i) {
   // à 500 µs par la bibliothèque (et le servo forcerait de nouveau).
   ledcWrite(pn.broche, 0);
   pn.attache = false;
-  LOG("[panneaux] servo %d detache (replie, plus d'impulsions)\n", i + 1);
+  LOG("[panneaux] servo %d detache a %u deg (plus d'impulsions)\n", i + 1, etat.angleServo[i]);
 }
 
 // Envoie au servo l'impulsion correspondant à son angle actuel (après un
@@ -299,14 +299,22 @@ inline void servosAvancer() {
   panneaux::prochainPasServo = maintenant + SERVO_PERIODE_MS;
 
   // a) Servo arrivé en position repliée (REPLIÉ, SAFE, démarrage) : on
-  //    coupe son signal. Il sera rattaché au prochain mouvement. Exception :
-  //    le servo en cours de calibration garde son signal, pour qu'on voie
-  //    (et entende) s'il force encore.
+  //    coupe son signal au bout de 0,5 s. Il sera rattaché au prochain
+  //    mouvement. Exception : le servo en cours de calibration garde son
+  //    signal plus longtemps, pour qu'on voie (et entende) s'il force
+  //    encore, mais 3 s au plus (CALIBRATION_TENUE_MS), à 0° comme à 90°.
   for (int i = 0; i < 2; i++) {
     Panneau& pn = panneaux::p[i];
+    if (!pn.attache || !servoArrive(i)) continue;     // coupé, ou encore en mouvement
+    uint32_t depuis = maintenant - pn.arriveA;        // temps passé à l'arrivée
     bool enCalibration = calibration::actif && calibration::servo == i;
-    if (pn.attache && servoArrive(i) && pn.cible == ANGLE_REPLIE && !enCalibration
-        && maintenant - pn.arriveA >= SERVO_DETACHE_APRES_MS) {
+    if (enCalibration) {
+      if (depuis >= CALIBRATION_TENUE_MS) {
+        servoDetacher(i);
+        LOG("[calib] servo %d coupe au bout de %lu s : 1, 2, +, - ou h pour le realimenter\n",
+            i + 1, (unsigned long)(CALIBRATION_TENUE_MS / 1000));
+      }
+    } else if (pn.cible == ANGLE_REPLIE && depuis >= SERVO_DETACHE_APRES_MS) {
       servoDetacher(i);
     }
   }
@@ -377,10 +385,12 @@ inline void panneauxRelancerBalayage() {
 // ---------------------------------------------------------------------
 //  Calibration de la position repliée (commande « c », MODE_DEV)
 // ---------------------------------------------------------------------
-//  Le principe : le servo choisi est mis à 0° et garde son signal. S'il
+//  Le principe : le servo choisi est mis à 0° et garde son signal 3 s. S'il
 //  bourdonne, il force contre sa butée : « + » ou « - » déplace
 //  l'impulsion de 0° de 10 µs jusqu'à ce qu'il se taise, panneau plaqué.
 //  « h » le met à 90° pour vérifier que le panneau est horizontal.
+//  Au bout de 3 s sans touche, le signal est coupé (le servo ne force
+//  jamais plus de 3 s d'affilée) ; chaque touche le réalimente pour 3 s.
 //  Rien n'est enregistré en flash : on recopie la ligne affichée dans
 //  config.h, puis on recompile.
 
@@ -403,15 +413,21 @@ inline void calibrationAfficher() {
       i + 1, pn.inverse ? "MAX" : "MIN", calibrationReglage(i));
 }
 
-// Met le servo choisi à 0° AVEC son signal. S'il est déjà replié (et
-// donc détaché), on le rattache tout de suite : sans signal, on ne
-// pourrait pas entendre s'il force contre la butée.
-inline void calibrationTenirRepli(int i) {
-  viser(i, ANGLE_REPLIE, true);
-  if (servoArrive(i)) servoEcrire(i);
-  // Sinon il est en route vers 0° : servosAvancer() l'y amène
-  // progressivement et ne le détachera pas (servo en calibration).
+// Met le servo choisi à `angle` AVEC son signal, pour 3 s au plus. S'il
+// y est déjà (et peut-être coupé), on lui redonne le signal tout de suite :
+// sans signal, on ne pourrait pas entendre s'il force contre la butée.
+// Les 3 s repartent de maintenant.
+inline void calibrationTenir(int i, int angle) {
+  viser(i, angle, true);
+  if (servoArrive(i)) {
+    servoEcrire(i);
+    panneaux::p[i].arriveA = millis();
+  }
+  // Sinon il est en route : servosAvancer() l'amène progressivement, et
+  // les 3 s partent de son arrivée.
 }
+
+inline void calibrationTenirRepli(int i) { calibrationTenir(i, ANGLE_REPLIE); }
 
 // Entrée : les deux panneaux se replient (un à la fois, comme toujours),
 // toute recherche de lumière s'arrête. Le servo 1 est choisi.
@@ -425,9 +441,11 @@ inline void calibrationEntrer() {
   calibrationAfficher();
 }
 
-// L'autre servo, s'il était replié, sera détaché par servosAvancer().
+// L'autre servo se replie (s'il était à 90° après « h ») et sera coupé
+// par servosAvancer() : un seul servo garde son signal en calibration.
 inline void calibrationChoisir(int i) {
   calibration::servo = i;
+  viser(1 - i, ANGLE_REPLIE, true);
   calibrationTenirRepli(i);
   calibrationAfficher();
 }
@@ -449,7 +467,7 @@ inline void calibrationAjuster(int sens) {
 }
 
 inline void calibrationHorizontale() {
-  viser(calibration::servo, ANGLE_DEPLOYE, true);
+  calibrationTenir(calibration::servo, ANGLE_DEPLOYE);
   LOG("[calib] servo %d vers 90 deg : le panneau doit etre horizontal\n", calibration::servo + 1);
   calibrationAfficher();
 }
