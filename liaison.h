@@ -27,8 +27,13 @@
 //  télémétrie en clair, sans jamais la « lire ».
 //
 //  Comment l'appairage est protégé :
+//   0) UN CODE À CHAQUE CONNEXION : pas de « bonding ». Aucune clé n'est
+//      mémorisée, ni par le CubeSat ni par l'iPhone. Après une
+//      déconnexion ou une perte de signal, la reconnexion refait un
+//      appairage complet : appui sur BOOT, nouveau code à saisir.
+//      Les clés laissées par un ancien firmware sont effacées au démarrage.
 //   1) LE Secure Connections (échange de clés ECDH) + protection contre
-//      l'homme du milieu (MITM) : setSecurityAuth(true, true, true).
+//      l'homme du milieu (MITM) : setSecurityAuth(false, true, true).
 //      Le mode « Secure Connections uniquement » est imposé : l'ancien
 //      appairage « legacy », dont le code peut être retrouvé à partir
 //      d'un enregistrement radio, est refusé.
@@ -41,9 +46,9 @@
 //   4) Hors fenêtre, le CubeSat fournit un code aléatoire qu'il
 //      n'affiche pas : personne ne peut le deviner, l'appairage échoue.
 //      Et s'il réussissait quand même, il serait annulé.
-//   5) Deux stations appairées au maximum.
+//   5) Une seule connexion à la fois (liaison::connexion).
 //   6) Un appairage « Just Works » (sans code) est refusé ET ses clés,
-//      que la pile avait déjà mémorisées, sont effacées.
+//      si la pile les avait mémorisées, sont effacées.
 //   7) Un appareil connecté qui ne s'authentifie pas est coupé au bout
 //      de 60 s : il ne peut pas bloquer la seule connexion possible.
 //      Les notifications ne partent que vers une station authentifiée.
@@ -192,9 +197,9 @@ class RappelsServeur : public NimBLEServerCallbacks {
     etat.stationAuthentifiee = false;          // pas avant onAuthenticationComplete()
     liaison::connecteDepuis = millis();
     LOG("[ble] connexion\n");
-    // On demande tout de suite le chiffrement : une station déjà
-    // appairée le rétablit sans rien demander, une nouvelle doit
-    // s'appairer (et donc connaître le code).
+    // On demande tout de suite le chiffrement. Sans bonding, aucune clé
+    // n'existe d'une connexion à l'autre : CHAQUE connexion doit
+    // s'appairer, donc connaître le code de la fenêtre en cours.
     NimBLEDevice::startSecurity(info.getConnHandle());
   }
 
@@ -207,7 +212,10 @@ class RappelsServeur : public NimBLEServerCallbacks {
     if (liaison::appairageEnCours) liaisonFermerFenetre();
     liaison::appairageEnCours = false;
     liaison::appairageHorsFenetre = false;
-    LOG("[ble] deconnexion (raison %d)\n", raison);
+    // Défense en profondeur : si une clé avait quand même été mémorisée,
+    // elle disparaît avec la connexion. La suivante redemandera un code.
+    if (NimBLEDevice::getNumBonds() > 0) NimBLEDevice::deleteAllBonds();
+    LOG("[ble] deconnexion (raison %d) : la prochaine connexion demandera un nouveau code\n", raison);
     NimBLEDevice::startAdvertising();   // on redevient visible
   }
 
@@ -255,20 +263,25 @@ class RappelsServeur : public NimBLEServerCallbacks {
 
       // 2) Hors fenêtre : on annule (défense en profondeur).
       if (liaison::appairageHorsFenetre) {
-        NimBLEDevice::deleteBond(info.getIdAddress());
+        if (info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
         journaliser(Evt::APPAIRAGE_REFUSE, 1);
         liaison::serveur->disconnect(info.getConnHandle());
         return;
       }
-      // 3) Trop de stations appairées : on refuse la nouvelle.
-      if (NimBLEDevice::getNumBonds() > APPAREILS_MAX) {
-        NimBLEDevice::deleteBond(info.getIdAddress());
-        journaliser(Evt::APPAIRAGE_REFUSE, 2);
-        liaison::serveur->disconnect(info.getConnHandle());
-        return;
-      }
       journaliser(Evt::APPAIRAGE_REUSSI);       // (fenêtre déjà fermée à l'étape 0)
+    } else {
+      // 3) Liaison chiffrée SANS appairage pendant cette connexion : elle a
+      //    été rétablie avec une clé mémorisée (ancien appairage avec
+      //    bonding). Sans bonding, ça ne doit jamais arriver : on refuse,
+      //    on efface la clé, et la station devra saisir un nouveau code.
+      //    Journalisé comme un appairage « sans code » (détail 3).
+      if (info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
+      journaliserRefusSansCode();
+      liaison::serveur->disconnect(info.getConnHandle());
+      return;
     }
+    // 4) Défense en profondeur : aucune clé ne doit rester après l'appairage.
+    if (info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
     etat.stationAuthentifiee = true;
     LOG("[ble] liaison chiffree et authentifiee\n");
   }
@@ -317,8 +330,18 @@ inline void liaisonDemarrer() {
   NimBLEDevice::init(BLE_NOM);
   NimBLEDevice::setMTU(185);   // paquets plus grands : la télémétrie (24 o) passe d'un coup
 
-  // Sécurité : bonding (on mémorise la station), MITM, Secure Connections.
-  NimBLEDevice::setSecurityAuth(true, true, true);
+  // Sécurité : PAS de bonding (false : aucune clé mémorisée, un code à
+  // chaque connexion), MITM (code obligatoire), Secure Connections.
+  NimBLEDevice::setSecurityAuth(false, true, true);
+
+  // Clés laissées par un ancien firmware (qui faisait du bonding) : elles
+  // permettraient à l'ancienne station de se reconnecter sans code. On les
+  // efface. Sur l'iPhone, il faut alors « Oublier cet appareil » une fois.
+  if (NimBLEDevice::getNumBonds() > 0) {
+    LOG("[ble] %d ancienne(s) cle(s) d'appairage effacee(s)\n", NimBLEDevice::getNumBonds());
+    NimBLEDevice::deleteAllBonds();
+    journaliser(Evt::CLES_EFFACEES);
+  }
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
 
   // Secure Connections UNIQUEMENT : setSecurityAuth() ne fait que le
@@ -360,7 +383,7 @@ inline void liaisonDemarrer() {
   pub->setName(BLE_NOM);
   pub->addServiceUUID(UUID_SERVICE);
   pub->start();
-  LOG("[ble] pret, %d station(s) appairee(s)\n", NimBLEDevice::getNumBonds());
+  LOG("[ble] pret : un code (BOOT) sera demande a chaque connexion\n");
 }
 
 // ---------------------------------------------------------------------

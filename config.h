@@ -178,7 +178,6 @@ constexpr uint32_t RESET_DELAI_MAX_MS    = 8000;  // délai pour retourner le cu
 constexpr uint32_t FENETRE_APPAIRAGE_MS  = 60000; // fenêtre d'appairage : 60 s
 constexpr uint32_t DELAI_AUTHENTIFICATION_MS = 60000; // connecté sans s'authentifier : coupé au bout de 60 s
 constexpr uint32_t JOURNAL_REFUS_INTERVALLE_MS = 60000; // au plus 1 « appairage refusé (sans code) » journalisé par minute
-constexpr uint8_t  APPAREILS_MAX         = 2;     // stations sol appairées au maximum
 constexpr uint32_t ECRAN_DEMARRAGE_MS    = 2000;  // durée de l'écran de démarrage
 
 // ---------------------------------------------------------------------
