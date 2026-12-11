@@ -62,6 +62,7 @@
 #include "config.h"
 #include "etat.h"
 #include "journal.h"
+#include "panneaux.h"   // panneauxSansCapteur() pour la télémétrie
 
 // Codes des commandes (identiques dans la station sol).
 enum class Cmd : uint8_t {
@@ -87,7 +88,9 @@ struct __attribute__((packed)) Telemetrie {
   uint8_t  causesSafe;     // drapeaux Cause::
   uint8_t  drapeaux;       // bit0 couvercle ouvert, bit1 soleil virtuel imposé,
                            // bit2 panneau 1 suit la lumière, bit3 panneau 2 suit la lumière,
-                           // bit4 fenêtre d'appairage ouverte
+                           // bit4 fenêtre d'appairage ouverte,
+                           // bit5 panneau 1 sans capteur de lumière, bit6 panneau 2 sans capteur
+                           // (bits 5 et 6 : libres jusque-là, toujours à 0 ; la taille ne change pas)
   int16_t  roulis_x10;     // dixièmes de degré (ex. : 123 = 12,3°)
   int16_t  tangage_x10;
   uint16_t lux[2];
@@ -388,7 +391,8 @@ inline void liaisonMettreAJour() {
                 | (etat.pointage == Pointage::SOLEIL_VIRTUEL ? 2 : 0)
                 | (etat.suitLumiere[0] ? 4 : 0)
                 | (etat.suitLumiere[1] ? 8 : 0)
-                | (etat.fenetreAppairage ? 16 : 0);
+                | (etat.fenetreAppairage ? 16 : 0)
+                | (panneauxSansCapteur() << 5);      // bit0/bit1 des panneaux -> bit5/bit6
   t.roulis_x10  = static_cast<int16_t>(etat.roulis * 10);
   t.tangage_x10 = static_cast<int16_t>(etat.tangage * 10);
   for (int i = 0; i < 2; i++) {

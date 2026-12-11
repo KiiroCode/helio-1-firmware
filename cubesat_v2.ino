@@ -107,11 +107,36 @@ uint8_t causesToujoursActives() {
 }
 
 // ---------------------------------------------------------------------
+//  Ordres qui ont besoin d'un capteur de lumière
+// ---------------------------------------------------------------------
+//  « Nouveau balayage » et « Mode lumière » n'ont aucun sens pour un
+//  panneau sans BH1750 : avant, ils étaient acceptés puis détournés en
+//  silence vers le soleil virtuel. Maintenant, pour chaque panneau sans
+//  capteur, on le dit (moniteur série) et on le note (journal, événement
+//  COMMANDE_REFUSEE avec le bit REFUS_CAPTEUR_ABSENT).
+//  Renvoie les panneaux refusés (bit 0 = panneau 1, bit 1 = panneau 2).
+//  Si un seul panneau manque, l'ordre reste exécuté pour l'autre.
+uint8_t refuserPanneauxSansCapteur(uint8_t code, const char* nom) {
+  uint8_t absents = panneauxSansCapteur();
+  if (absents == 0) return 0;
+  for (int i = 0; i < 2; i++) {
+    if (absents & (1 << i)) {
+      LOG("[cmd] %s panneau %d refusee : capteur lumiere absent (0x%02X)\n",
+          nom, i + 1, panneaux::p[i].adresse);
+    }
+  }
+  journaliser(Evt::COMMANDE_REFUSEE,
+              REFUS_CAPTEUR_ABSENT | (absents << REFUS_PANNEAU_DECALAGE) | code);
+  return absents;
+}
+
+// ---------------------------------------------------------------------
 //  Exécution d'une commande reçue de la station sol (déjà authentifiée
 //  et vérifiée contre le rejeu dans liaison.h)
 // ---------------------------------------------------------------------
 void executerCommande(const Commande& cmd) {
   bool acceptee = false;
+  bool refusDejaJournalise = false;
 
   // Pendant la calibration (MODE_DEV), la machine à états est figée :
   // aucun ordre de la station sol ne doit bouger les panneaux.
@@ -144,6 +169,14 @@ void executerCommande(const Commande& cmd) {
       break;
 
     case Cmd::POINTAGE:
+      // Mode lumière (paramètre 0) sans AUCUN capteur : refusé, le
+      // pointage ne change pas. Avec un seul capteur : accepté, le panneau
+      // sans capteur reste en soleil virtuel (et son refus est journalisé).
+      if (cmd.parametre == 0 &&
+          refuserPanneauxSansCapteur(cmd.code, "Mode lumiere") == TOUS_LES_PANNEAUX) {
+        refusDejaJournalise = true;
+        break;
+      }
       etat.pointage = cmd.parametre ? Pointage::SOLEIL_VIRTUEL : Pointage::LUMIERE;
       journaliser(Evt::MODE_POINTAGE, cmd.parametre ? 1 : 0);
       if (etat.mode == Mode::NOMINAL && etat.pointage == Pointage::LUMIERE) panneauxRelancerBalayage();
@@ -151,11 +184,21 @@ void executerCommande(const Commande& cmd) {
       break;
 
     case Cmd::BALAYAGE:
-      if (etat.mode == Mode::NOMINAL) { panneauxRelancerBalayage(); acceptee = true; }
+      if (etat.mode == Mode::NOMINAL) {
+        if (refuserPanneauxSansCapteur(cmd.code, "Nouveau balayage") == TOUS_LES_PANNEAUX) {
+          refusDejaJournalise = true;
+          break;
+        }
+        panneauxRelancerBalayage();       // seulement les panneaux qui ont un capteur
+        acceptee = true;
+      }
       break;
   }
 
-  journaliser(acceptee ? Evt::COMMANDE_OK : Evt::COMMANDE_REFUSEE, cmd.code);
+  // Un refus pour capteur absent a déjà son événement (avec le détail) :
+  // on n'en ajoute pas un second, sans détail, pour la même commande.
+  if (acceptee)                  journaliser(Evt::COMMANDE_OK, cmd.code);
+  else if (!refusDejaJournalise) journaliser(Evt::COMMANDE_REFUSEE, cmd.code);
   LOG("[cmd] code %u compteur %u : %s\n", cmd.code, cmd.compteur, acceptee ? "OK" : "refusee");
 }
 
@@ -267,9 +310,20 @@ void commandesSerie() {
     case 'c': calibrationEntrer(); break;
     case 's': alarmes::silence = !alarmes::silence; LOG("buzzer %s\n", alarmes::silence ? "coupe" : "actif"); break;
     case 'a': liaisonOuvrirFenetre(); break;
-    case 'r': panneauxRelancerBalayage(); break;
-    case 'v': etat.pointage = (etat.pointage == Pointage::LUMIERE) ? Pointage::SOLEIL_VIRTUEL : Pointage::LUMIERE;
-              if (etat.pointage == Pointage::LUMIERE) panneauxRelancerBalayage();
+    // r et v suivent les mêmes règles que les ordres de la station sol :
+    // refus (log + journal) pour un panneau sans capteur de lumière.
+    case 'r': if (refuserPanneauxSansCapteur(static_cast<uint8_t>(Cmd::BALAYAGE), "Nouveau balayage")
+                  != TOUS_LES_PANNEAUX) panneauxRelancerBalayage();
+              break;
+    case 'v': if (etat.pointage == Pointage::LUMIERE) {
+                etat.pointage = Pointage::SOLEIL_VIRTUEL;          // toujours possible
+                LOG("pointage : soleil virtuel\n");
+              } else if (refuserPanneauxSansCapteur(static_cast<uint8_t>(Cmd::POINTAGE), "Mode lumiere")
+                         != TOUS_LES_PANNEAUX) {
+                etat.pointage = Pointage::LUMIERE;
+                LOG("pointage : lumiere\n");
+                panneauxRelancerBalayage();
+              }
               break;
     case 'x': if (etat.mode == Mode::SAFE) sortirSafe(1); break;
   }
@@ -408,9 +462,10 @@ void loop() {
   // ---- 6) Une ligne de diagnostic par seconde (mode développement) ---
   if (MODE_DEV && maintenant >= prochainLog) {
     prochainLog = maintenant + 1000;
-    LOG("%s | R%+5.1f T%+5.1f rot%5.0f | lux %5.0f %5.0f | servo %3u %3u | %4u mV | couv %d\n",
+    // « lux SIM » : lumière simulée (SIMULER_LUMIERE), pas mesurée.
+    LOG("%s | R%+5.1f T%+5.1f rot%5.0f | lux%s %5.0f %5.0f | servo %3u %3u | %4u mV | couv %d\n",
         nomMode(etat.mode), etat.roulis, etat.tangage, etat.rotationDegS,
-        etat.lux[0], etat.lux[1], etat.angleServo[0], etat.angleServo[1],
-        etat.vbat_mV, etat.couvercleOuvert);
+        SIMULER_LUMIERE ? " SIM" : "", etat.lux[0], etat.lux[1],
+        etat.angleServo[0], etat.angleServo[1], etat.vbat_mV, etat.couvercleOuvert);
   }
 }

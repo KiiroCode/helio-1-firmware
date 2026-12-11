@@ -104,12 +104,15 @@ inline void dessinerNominal() {
   d.printf("Roulis %+4.0f Tang %+4.0f", etat.roulis, etat.tangage);
   for (int i = 0; i < 2; i++) {
     d.setCursor(0, 28 + 10 * i);
-    if (etat.suitLumiere[i]) d.printf("P%d %3u deg %5.0f lx", i + 1, etat.angleServo[i], etat.lux[i]);
-    else                     d.printf("P%d %3u deg  virtuel", i + 1, etat.angleServo[i]);
+    if (!lumiereDisponible(i))    d.printf("P%d %3u deg sans capt", i + 1, etat.angleServo[i]);
+    else if (etat.suitLumiere[i]) d.printf("P%d %3u deg %5.0f lx", i + 1, etat.angleServo[i], etat.lux[i]);
+    else                          d.printf("P%d %3u deg  virtuel", i + 1, etat.angleServo[i]);
   }
   d.setCursor(0, 56);
   d.printf("Bat %.2f V", etat.vbat_mV / 1000.0f);
+  // [SIM] : lumière simulée (SIMULER_LUMIERE), les « lx » ne sont pas mesurés.
   if (etat.pointage == Pointage::SOLEIL_VIRTUEL) { d.setCursor(80, 56); d.print("[VIRT]"); }
+  else if (SIMULER_LUMIERE)                      { d.setCursor(86, 56); d.print("[SIM]"); }
 }
 
 // Calibration des servos (commande « c ») : le servo choisi, son angle,

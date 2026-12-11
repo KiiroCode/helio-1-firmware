@@ -64,10 +64,29 @@ deux peut ne rien changer. Le moniteur affiche « demandée » et « envoyée »
 connecteurs GPIO7 / GPIO10, ou le remplacement d'un servo (MG90S plus tard),
 refaire `c`.
 
+## Capteurs de lumière absents, lumière simulée
+- Au démarrage, le moniteur série indique pour chaque BH1750 (0x23 panneau 1,
+  0x5C panneau 2) : `present` ou `ABSENT`.
+- Panneau sans capteur : il reste en soleil virtuel. « Nouveau balayage » et
+  « Mode lumière » (station sol, ou `r` / `v` au clavier) sont refusés pour
+  lui : `... panneau N refusee : capteur lumiere absent` au moniteur, et
+  événement « Commande refusée » au journal. La station sol affiche
+  « capteur absent ». Si un seul capteur manque, l'autre panneau obéit.
+- Format inchangé : les bits 5 et 6 (jusque-là inutilisés) de l'octet
+  `drapeaux` de la télémétrie signalent le panneau 1 / 2 sans capteur ;
+  dans le journal, le détail de « Commande refusée » prend le bit 7
+  (capteur absent) et les bits 5 / 6 (panneau concerné).
+- `SIMULER_LUMIERE = true` dans `config.h` (accepté seulement avec `MODE_DEV 1`,
+  sinon erreur de compilation) : fausse lampe dont la lumière culmine à
+  `SIMU_PIC_DEG` (110° panneau 1, 60° panneau 2), avec ±3 % de bruit. Sert à
+  tester le balayage 30°–150°, le positionnement et le suivi fin sans les
+  BH1750. Écran : `[SIM]` ; moniteur : `lux SIM`. Remettre à `false` ensuite.
+
 ## Avant la démo
 - `MODE_DEV 0` : l'ouverture du boîtier efface alors les appairages, et les
   commandes clavier de test disparaissent.
 - `SURVEILLER_BATTERIE = true`.
+- `SIMULER_LUMIERE = false`.
 
 ## Ce qui n'a pas pu être testé
 Le code a été écrit et vérifié sans le matériel ni les vraies bibliothèques

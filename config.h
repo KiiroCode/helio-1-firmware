@@ -130,6 +130,18 @@ constexpr float    LUX_MIN_UTILE         = 5.0f; // en dessous : trop sombre pou
 constexpr float    ECART_MIN_RELATIF     = 0.25f;// (max-min)/max en dessous : lumière uniforme
 constexpr float    CHUTE_RELATIVE        = 0.5f; // la lumière perd 50 % : on refait un balayage
 
+// Lumière SIMULÉE, pour tester le balayage et le suivi sans les BH1750.
+// true : chaque panneau « voit » une fausse lampe dont la lumière culmine
+// quand son servo est à SIMU_PIC_DEG (110° pour le panneau 1, 60° pour le
+// panneau 2), avec un peu de bruit. Les vrais capteurs sont ignorés.
+// Réservé aux essais : refusé à la compilation si MODE_DEV vaut 0.
+constexpr bool  SIMULER_LUMIERE  = false;
+constexpr int   SIMU_PIC_DEG[2]  = { 110, 60 };  // angle le plus éclairé de chaque panneau
+constexpr float SIMU_LUX_PIC     = 800.0f;       // lumière au pic, en plus du fond
+constexpr float SIMU_LUX_FOND    = 20.0f;        // lumière loin du pic
+constexpr float SIMU_LARGEUR_DEG = 25.0f;        // largeur de la tache de lumière
+static_assert(!SIMULER_LUMIERE || MODE_DEV, "SIMULER_LUMIERE exige MODE_DEV 1 (essais uniquement)");
+
 // ---------------------------------------------------------------------
 //  Attitude (MPU6050)
 // ---------------------------------------------------------------------

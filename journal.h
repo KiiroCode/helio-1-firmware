@@ -36,7 +36,7 @@ enum class Evt : uint8_t {
   APPAIRAGE_REUSSI  = 8,
   APPAIRAGE_REFUSE  = 9,  // détail : 1 = hors fenêtre, 2 = trop d'appareils, 3 = non authentifié
   COMMANDE_OK       = 10, // détail = code de la commande
-  COMMANDE_REFUSEE  = 11, // détail = code de la commande
+  COMMANDE_REFUSEE  = 11, // détail = code de la commande (+ bits REFUS_CAPTEUR_ABSENT, voir plus bas)
   COMMANDE_REJOUEE  = 12, // compteur déjà utilisé : tentative de rejeu
   CLES_EFFACEES     = 13, // appairages effacés (ouverture du boîtier)
   RESET_USINE       = 14,
@@ -44,6 +44,17 @@ enum class Evt : uint8_t {
   TENSION_ANORMALE  = 16,
   MODE_POINTAGE     = 17  // détail = 0 lumière, 1 soleil virtuel
 };
+
+// Détail de COMMANDE_REFUSEE quand le refus vient d'un capteur de lumière
+// absent (Nouveau balayage, Mode lumière). Les codes de commande vont de
+// 1 à 5 et n'occupent que les bits 0 à 4 : on se sert des 3 bits du haut,
+// sans rien changer à la taille du journal.
+//   bit 7       : refus pour capteur absent
+//   bit 5 / 6   : panneau 1 / panneau 2 concerné
+//   bits 0 à 4  : code de la commande
+// Exemple : 0x80 | 0x40 | 5 = 0xC5 -> « Balayage refusé, panneau 2 sans capteur ».
+constexpr uint8_t REFUS_CAPTEUR_ABSENT = 0x80;
+constexpr uint8_t REFUS_PANNEAU_DECALAGE = 5;   // bit 0 des panneaux -> bit 5 du détail
 
 // Une entrée du journal. __attribute__((packed)) interdit au compilateur
 // d'ajouter des octets de remplissage : la structure fait exactement

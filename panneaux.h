@@ -234,9 +234,33 @@ inline void panneauxDemarrer() {
         impulsionPour(i, 0), impulsionPour(i, 90), pn.inverse ? " (inverse)" : "");
 
     // Mesure continue haute résolution : une nouvelle valeur ~toutes les 120 ms.
+    // begin() envoie la configuration au capteur sur le bus I2C ; s'il n'y
+    // a personne à cette adresse, l'écriture n'est pas acquittée et begin()
+    // renvoie false. capteurOk reste alors false pour toute la session
+    // (pas de nouvelle détection : brancher un capteur = redémarrer).
     pn.capteurOk = pn.capteur.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, pn.adresse, &Wire);
-    LOG("[panneaux] capteur %d (0x%02X) : %s\n", i, pn.adresse, pn.capteurOk ? "OK" : "ABSENT");
+    LOG("[panneaux] capteur lumiere panneau %d (0x%02X) : %s\n", i + 1, pn.adresse,
+        pn.capteurOk ? "present" : "ABSENT (balayage et mode lumiere refuses pour ce panneau)");
+    if (SIMULER_LUMIERE) {
+      LOG("[panneaux] panneau %d : lumiere SIMULEE, pic a %d deg (capteur reel ignore)\n",
+          i + 1, SIMU_PIC_DEG[i]);
+    }
   }
+}
+
+// Le panneau i a-t-il une lumière à suivre ? Vrai capteur présent, ou
+// lumière simulée (essais).
+inline bool lumiereDisponible(int i) {
+  return SIMULER_LUMIERE || panneaux::p[i].capteurOk;
+}
+
+// Panneaux SANS lumière exploitable, sous forme de drapeaux :
+// bit 0 = panneau 1, bit 1 = panneau 2. 0 = les deux ont un capteur.
+constexpr uint8_t TOUS_LES_PANNEAUX = 0b11;
+inline uint8_t panneauxSansCapteur() {
+  uint8_t m = 0;
+  for (int i = 0; i < 2; i++) if (!lumiereDisponible(i)) m |= 1 << i;
+  return m;
 }
 
 // ---------------------------------------------------------------------
@@ -326,9 +350,14 @@ inline void panneauxDeployer() {
 }
 
 // Demande un nouveau balayage pour les deux panneaux (commande du sol,
-// changement de mode, fin du déploiement...).
+// changement de mode, fin du déploiement...). Un panneau sans capteur
+// n'est pas concerné : il reste (ou passe, via panneauxPiloter) en
+// soleil virtuel. Le refus explicite d'un ORDRE (station sol, clavier)
+// est fait dans cubesat_v2.ino, qui sait d'où vient l'ordre.
 inline void panneauxRelancerBalayage() {
-  for (int i = 0; i < 2; i++) panneaux::p[i].phase = Phase::ATTENTE_TOUR;
+  for (int i = 0; i < 2; i++) {
+    if (lumiereDisponible(i)) panneaux::p[i].phase = Phase::ATTENTE_TOUR;
+  }
   panneaux::enBalayage = -1;
 }
 
@@ -421,8 +450,23 @@ inline void calibrationQuitter() {
 // ---------------------------------------------------------------------
 //  Lecture de la lumière
 // ---------------------------------------------------------------------
+// Fausse lumière (SIMULER_LUMIERE) : une « tache » en cloche autour de
+// l'angle SIMU_PIC_DEG du panneau, calculée à partir de l'angle actuel du
+// servo :   lux = fond + pic × exp(−(écart / largeur)²)
+// Exemple pour le panneau 1 (pic à 110°) : 820 lux à 110°, ~620 lux à
+// 100° ou 120°, ~20 lux à 30°. On ajoute ±3 % de bruit, comme les
+// variations d'une vraie lampe : moins que les 5 % exigés par le suivi
+// fin pour changer d'angle, donc le panneau ne tremble pas au pic.
+inline float luxSimule(int i) {
+  float ecart = (etat.angleServo[i] - SIMU_PIC_DEG[i]) / SIMU_LARGEUR_DEG;
+  float lux = SIMU_LUX_FOND + SIMU_LUX_PIC * expf(-ecart * ecart);
+  float bruit = (static_cast<int>(esp_random() % 61) - 30) / 1000.0f;   // −0,030 à +0,030
+  return lux * (1.0f + bruit);
+}
+
 inline void lumieresLire() {
   for (int i = 0; i < 2; i++) {
+    if (SIMULER_LUMIERE) { etat.lux[i] = luxSimule(i); continue; }
     if (!panneaux::p[i].capteurOk) { etat.lux[i] = 0; continue; }
     float l = panneaux::p[i].capteur.readLightLevel();  // valeur négative = erreur
     if (l >= 0) etat.lux[i] = l;
@@ -592,7 +636,12 @@ inline void panneauxPiloter() {
     Panneau& pn = panneaux::p[i];
 
     // Mode « soleil virtuel » imposé par la station sol, ou capteur absent.
-    if (etat.pointage == Pointage::SOLEIL_VIRTUEL || !pn.capteurOk) {
+    // C'est ICI qu'un panneau sans BH1750 est détourné : quelle que soit
+    // sa phase (ATTENTE_TOUR après un « Nouveau balayage »...), il passe
+    // en soleil virtuel avant d'avoir pu commencer un balayage. Cube posé
+    // à plat, le soleil virtuel vise ~90°, où le panneau est déjà : il ne
+    // bouge donc pas (viser() ignore les écarts de moins de 3°).
+    if (etat.pointage == Pointage::SOLEIL_VIRTUEL || !lumiereDisponible(i)) {
       if (pn.phase != Phase::SOLEIL_VIRTUEL) passerEnSoleilVirtuel(i);
       viser(i, angleSoleilVirtuel(i));
       continue;
