@@ -64,7 +64,8 @@ struct Panneau {
   bool     inverse = false;          // servo monté en miroir
 
   // --- état du signal ---
-  bool     attache = false;          // true : le servo reçoit un signal et tient sa position
+  bool     canalOuvert = false;      // canal PWM ouvert (attach() fait une fois, jamais de detach())
+  bool     attache = false;          // true : le servo reçoit des impulsions et tient sa position
   bool     aConfirmer = false;       // démarrage : envoyer une fois la position repliée
   uint32_t arriveA = 0;              // instant (millis) où le servo a atteint sa cible
 
@@ -146,13 +147,22 @@ inline int impulsionEnvoyee(int us) {
 // ---------------------------------------------------------------------
 //  Attacher / détacher un servo
 // ---------------------------------------------------------------------
-//  « Attacher » = brancher le générateur PWM sur la broche : le servo
-//  reçoit une impulsion toutes les 20 ms et tient sa position (il force
-//  si on le contrarie). « Détacher » = couper ce signal : le servo n'a
-//  plus de couple, il ne bourdonne plus contre une butée.
+//  « Attacher » = le servo reçoit une impulsion toutes les 20 ms et tient
+//  sa position (il force si on le contrarie). « Détacher » = plus aucune
+//  impulsion : le servo n'a plus de couple, il ne bourdonne plus contre
+//  une butée. (pn.attache dit dans quel cas on est.)
 //
-//  Ordre des opérations à l'attache :
-//   - attach() branche le canal PWM avec un rapport cyclique de 0 : la
+//  POURQUOI ON N'APPELLE PAS servo.detach() :
+//  dans le paquet esp32 3.3.x, détacher le dernier canal d'un timer PWM
+//  met ce timer EN PAUSE (ledc_timer_pause dans esp32-hal-ledc.c) et
+//  rien ne le relance au rattachement. Le signal restait alors figé :
+//  le servo partait vers une extrémité et y forçait en continu (essai
+//  du 11/12/2026, au redéploiement). On garde donc le canal PWM ouvert
+//  en permanence, et on « détache » en mettant le rapport cyclique à 0 :
+//  la broche reste à 0 V, plus aucune impulsion, le timer tourne toujours.
+//
+//  Ordre des opérations à la toute première attache (canal pas encore ouvert) :
+//   - attach() ouvre le canal PWM avec un rapport cyclique de 0 : la
 //     broche reste à 0 V, AUCUNE impulsion n'est encore partie ;
 //   - writeMicroseconds() juste après fixe la première impulsion à la
 //     position que le programme croit être la bonne (etat.angleServo).
@@ -165,9 +175,12 @@ inline int impulsionEnvoyee(int us) {
 //  impulsionPour() (y compris après une calibration qui les change).
 inline void servoAttacher(int i) {
   Panneau& pn = panneaux::p[i];
-  pn.servo.setPeriodHertz(50);                               // signal servo standard : 50 Hz
-  pn.servo.attach(pn.broche, US_BIBLIOTHEQUE_MIN, US_BIBLIOTHEQUE_MAX);
-  pn.servo.writeMicroseconds(impulsionPour(i, etat.angleServo[i]));
+  if (!pn.canalOuvert) {                                     // une seule fois par démarrage
+    pn.servo.setPeriodHertz(50);                             // signal servo standard : 50 Hz
+    pn.servo.attach(pn.broche, US_BIBLIOTHEQUE_MIN, US_BIBLIOTHEQUE_MAX);
+    pn.canalOuvert = true;
+  }
+  pn.servo.writeMicroseconds(impulsionPour(i, etat.angleServo[i]));   // les impulsions reprennent
   pn.attache = true;
   LOG("[panneaux] servo %d attache a %u deg (%d us)\n", i + 1, etat.angleServo[i],
       impulsionPour(i, etat.angleServo[i]));
@@ -176,12 +189,12 @@ inline void servoAttacher(int i) {
 inline void servoDetacher(int i) {
   Panneau& pn = panneaux::p[i];
   if (!pn.attache) return;
-  pn.servo.detach();
-  // Broche forcée à 0 V : aucune impulsion parasite ne peut plus partir.
-  pinMode(pn.broche, OUTPUT);
-  digitalWrite(pn.broche, LOW);
+  // Rapport cyclique 0 : la broche reste à 0 V, plus aucune impulsion.
+  // ledcWrite() directement : servo.writeMicroseconds(0) serait ramené
+  // à 500 µs par la bibliothèque (et le servo forcerait de nouveau).
+  ledcWrite(pn.broche, 0);
   pn.attache = false;
-  LOG("[panneaux] servo %d detache (replie, plus de couple)\n", i + 1);
+  LOG("[panneaux] servo %d detache (replie, plus d'impulsions)\n", i + 1);
 }
 
 // Envoie au servo l'impulsion correspondant à son angle actuel (après un

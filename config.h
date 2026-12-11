@@ -102,8 +102,8 @@ constexpr bool SERVO2_INVERSE = false;
 // le moniteur série affiche l'impulsion demandée ET l'impulsion envoyée.
 constexpr int CALIBRATION_PAS_US = 10;
 
-// Délai entre l'arrivée d'un servo en position repliée et sa mise hors
-// tension du signal (detach) : le temps que le palonnier finisse sa course.
+// Délai entre l'arrivée d'un servo en position repliée et la
+// coupure des impulsions (« détaché ») : le temps que le palonnier finisse sa course.
 constexpr uint32_t SERVO_DETACHE_APRES_MS = 500;
 
 constexpr int ANGLE_REPLIE       = 0;     // panneau plaqué contre la face
