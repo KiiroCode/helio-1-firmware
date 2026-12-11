@@ -61,8 +61,51 @@ constexpr uint8_t ADDR_LUMIERE_2  = 0x5C;  // capteur du panneau 2 (ADDR au 3V3)
 // ---------------------------------------------------------------------
 //  Servos et panneaux
 // ---------------------------------------------------------------------
-constexpr int SERVO_PULSE_MIN_US = 500;   // largeur d'impulsion pour 0°  (SG90 typique)
-constexpr int SERVO_PULSE_MAX_US = 2400;  // largeur d'impulsion pour 180°
+// Largeur d'impulsion envoyée pour 0° (MIN) et pour 180° (MAX), PAR SERVO.
+// Entre les deux, l'angle est converti en ligne droite :
+//     impulsion = MIN + angle × (MAX − MIN) / 180
+// Deux exemplaires du même modèle de servo n'ont pas exactement la même
+// plage : celui du roulis arrive en butée vers 12–14° quand on lui envoie
+// 500 µs (il force et bourdonne). On règle donc chaque servo séparément.
+//
+// ATTENTION : le réglage est lié à la BROCHE (SERVO1 = GPIO7, SERVO2 =
+// GPIO10), pas au servo physique. Après un échange de connecteurs ou un
+// remplacement de servo, refaire la calibration (commande « c »).
+//
+// Valeur de départ proposée pour le servo du roulis (SERVO1) : 650 µs.
+//   Dans la plage actuelle 500–2400 µs, 1° vaut (2400 − 500) / 180 ≈ 10,6 µs.
+//   Butée vers 14° : 500 + 14 × 10,6 ≈ 648 µs, arrondi à 650 µs.
+//   À affiner avec la commande « c » puis « + » / « - ».
+//   Si on monte MIN sans toucher MAX, 90° monte de la moitié : avec 650,
+//   90° = (650 + 2400) / 2 = 1525 µs au lieu de 1450 µs (≈ +7°). La
+//   commande « h » sert à vérifier l'horizontale ; si elle est fausse,
+//   monter MAX d'autant (90° se décale de la moitié du changement de MAX).
+//
+// Limites acceptées par la bibliothèque ESP32Servo : 500 à 2500 µs.
+constexpr int SERVO1_US_MIN = 500;    // servo 1, GPIO7, roulis : 0° = panneau replié
+constexpr int SERVO1_US_MAX = 2400;   //                          180°
+constexpr int SERVO2_US_MIN = 500;    // servo 2, GPIO10, tangage
+constexpr int SERVO2_US_MAX = 2400;
+
+// Servo monté en miroir dans le boîtier : true inverse son impulsion
+// (0° envoie MAX, 180° envoie MIN). Le reste du programme continue de
+// raisonner en « 0° = replié, 90° = horizontal » sans voir la différence.
+// Avec l'inversion, la position repliée correspond à MAX : c'est alors
+// MAX que la calibration « c » ajuste.
+constexpr bool SERVO1_INVERSE = false;
+constexpr bool SERVO2_INVERSE = false;
+
+// Commande « c » (calibration, MODE_DEV) : pas de réglage de la position repliée.
+// Le générateur PWM de l'ESP32-C3 ne sait produire des impulsions que par
+// crans de 19,5 µs (période de 20 ms découpée en 1024) : un appui sur 10 µs
+// sur deux ne change donc pas l'impulsion réellement envoyée. C'est normal :
+// le moniteur série affiche l'impulsion demandée ET l'impulsion envoyée.
+constexpr int CALIBRATION_PAS_US = 10;
+
+// Délai entre l'arrivée d'un servo en position repliée et sa mise hors
+// tension du signal (detach) : le temps que le palonnier finisse sa course.
+constexpr uint32_t SERVO_DETACHE_APRES_MS = 500;
+
 constexpr int ANGLE_REPLIE       = 0;     // panneau plaqué contre la face
 constexpr int ANGLE_DEPLOYE      = 90;    // panneau à l'horizontale
 constexpr int ANGLE_SUIVI_MIN    = 30;    // limites du suivi de la lumière

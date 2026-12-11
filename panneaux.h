@@ -13,6 +13,10 @@
 //     2° toutes les 20 ms vers « l'angle cible ». Et tant qu'un servo
 //     n'a pas atteint sa cible, l'autre attend : les pics de courant des
 //     deux moteurs ne s'additionnent jamais (le MT3608 ne tient pas).
+//     Chaque servo a sa propre plage d'impulsion (SERVOx_US_MIN/MAX) et
+//     peut être inversé (SERVOx_INVERSE) : voir impulsionPour().
+//     Un servo arrivé en position repliée est DÉTACHÉ (plus de signal) :
+//     il ne force plus contre une butée et ne consomme plus.
 //
 //  2) CHERCHER LA LUMIÈRE (balayage)
 //     Le panneau parcourt 30° -> 150° par pas de 10°. À chaque arrêt, il
@@ -54,6 +58,16 @@ struct Panneau {
   uint8_t  adresse;
   bool     capteurOk = false;
 
+  // --- réglage du servo (copié de config.h, modifiable par la calibration « c ») ---
+  int      usMin = 500;              // impulsion pour 0°
+  int      usMax = 2400;             // impulsion pour 180°
+  bool     inverse = false;          // servo monté en miroir
+
+  // --- état du signal ---
+  bool     attache = false;          // true : le servo reçoit un signal et tient sa position
+  bool     aConfirmer = false;       // démarrage : envoyer une fois la position repliée
+  uint32_t arriveA = 0;              // instant (millis) où le servo a atteint sa cible
+
   int      cible = ANGLE_REPLIE;     // angle vers lequel le servo se dirige
   Phase    phase = Phase::REPOS;
 
@@ -82,11 +96,121 @@ namespace panneaux {
   inline Panneau p[2];
   inline int      enBalayage = -1;        // quel panneau balaie (-1 : aucun)
   inline uint32_t prochainPasServo = 0;
+  inline uint32_t occupeJusqua = 0;       // démarrage : l'autre servo attend jusqu'à cet instant
+}
+
+// Mode calibration (commande « c » du moniteur série, MODE_DEV) : la
+// machine à états est figée, on ne fait que régler la position repliée.
+namespace calibration {
+  inline bool actif = false;
+  inline int  servo = 0;                  // servo choisi : 0 = servo 1, 1 = servo 2
+}
+
+// Plage d'impulsion acceptée par ESP32Servo (MIN_PULSE_WIDTH / MAX_PULSE_WIDTH).
+constexpr int US_BIBLIOTHEQUE_MIN = 500;
+constexpr int US_BIBLIOTHEQUE_MAX = 2500;
+static_assert(SERVO1_US_MIN >= US_BIBLIOTHEQUE_MIN && SERVO1_US_MAX <= US_BIBLIOTHEQUE_MAX &&
+              SERVO2_US_MIN >= US_BIBLIOTHEQUE_MIN && SERVO2_US_MAX <= US_BIBLIOTHEQUE_MAX,
+              "SERVOx_US_MIN/MAX doivent rester entre 500 et 2500 us");
+static_assert(SERVO1_US_MIN < SERVO1_US_MAX && SERVO2_US_MIN < SERVO2_US_MAX,
+              "SERVOx_US_MIN doit etre plus petit que SERVOx_US_MAX");
+
+// ---------------------------------------------------------------------
+//  Angle -> impulsion
+// ---------------------------------------------------------------------
+//  Tout le reste du programme parle en DEGRÉS (0° = replié, 90° =
+//  horizontal). C'est ici, et seulement ici, que l'angle devient une
+//  largeur d'impulsion propre à CE servo :
+//    1) conversion en ligne droite entre usMin (0°) et usMax (180°) ;
+//    2) si le servo est monté en miroir, on retourne l'impulsion dans
+//       sa plage : usMin + usMax − impulsion (0° envoie alors usMax).
+//  L'inversion vient APRÈS les limites : elle ne peut jamais faire
+//  sortir l'impulsion de la plage réglée.
+inline int impulsionPour(int i, int angle) {
+  const Panneau& pn = panneaux::p[i];
+  angle = constrain(angle, 0, 180);
+  int us = map(angle, 0, 180, pn.usMin, pn.usMax);
+  if (pn.inverse) us = pn.usMin + pn.usMax - us;
+  return us;
+}
+
+// Impulsion que le matériel produit VRAIMENT. La bibliothèque découpe la
+// période de 20 ms en 1024 crans (10 bits) et arrondit au cran inférieur :
+// un cran = 20000 / 1024 ≈ 19,5 µs. Exemple : 500 µs -> 25 crans -> 488 µs.
+// (Même calcul que Servo::usToTicks() puis ticksToUs().)
+inline int impulsionEnvoyee(int us) {
+  int crans = static_cast<int>(us / (20000.0 / 1024));
+  return static_cast<int>(crans * (20000.0 / 1024));
+}
+
+// ---------------------------------------------------------------------
+//  Attacher / détacher un servo
+// ---------------------------------------------------------------------
+//  « Attacher » = brancher le générateur PWM sur la broche : le servo
+//  reçoit une impulsion toutes les 20 ms et tient sa position (il force
+//  si on le contrarie). « Détacher » = couper ce signal : le servo n'a
+//  plus de couple, il ne bourdonne plus contre une butée.
+//
+//  Ordre des opérations à l'attache :
+//   - attach() branche le canal PWM avec un rapport cyclique de 0 : la
+//     broche reste à 0 V, AUCUNE impulsion n'est encore partie ;
+//   - writeMicroseconds() juste après fixe la première impulsion à la
+//     position que le programme croit être la bonne (etat.angleServo).
+//  Le servo ne reçoit donc jamais d'impulsion « par défaut » (1500 µs,
+//  soit ~95°) : la première impulsion est déjà la bonne position.
+//
+//  On donne à attach() la plage la plus large (500–2500 µs), pas
+//  usMin/usMax : la bibliothèque ramène toute impulsion dans la plage
+//  donnée à attach(), et nos bornes à nous sont déjà appliquées par
+//  impulsionPour() (y compris après une calibration qui les change).
+inline void servoAttacher(int i) {
+  Panneau& pn = panneaux::p[i];
+  pn.servo.setPeriodHertz(50);                               // signal servo standard : 50 Hz
+  pn.servo.attach(pn.broche, US_BIBLIOTHEQUE_MIN, US_BIBLIOTHEQUE_MAX);
+  pn.servo.writeMicroseconds(impulsionPour(i, etat.angleServo[i]));
+  pn.attache = true;
+  LOG("[panneaux] servo %d attache a %u deg (%d us)\n", i + 1, etat.angleServo[i],
+      impulsionPour(i, etat.angleServo[i]));
+}
+
+inline void servoDetacher(int i) {
+  Panneau& pn = panneaux::p[i];
+  if (!pn.attache) return;
+  pn.servo.detach();
+  // Broche forcée à 0 V : aucune impulsion parasite ne peut plus partir.
+  pinMode(pn.broche, OUTPUT);
+  digitalWrite(pn.broche, LOW);
+  pn.attache = false;
+  LOG("[panneaux] servo %d detache (replie, plus de couple)\n", i + 1);
+}
+
+// Envoie au servo l'impulsion correspondant à son angle actuel (après un
+// pas de mouvement, ou après un changement de réglage en calibration).
+inline void servoEcrire(int i) {
+  if (!panneaux::p[i].attache) servoAttacher(i);   // attacher écrit déjà la position
+  else panneaux::p[i].servo.writeMicroseconds(impulsionPour(i, etat.angleServo[i]));
 }
 
 // ---------------------------------------------------------------------
 //  Démarrage
 // ---------------------------------------------------------------------
+//  Au démarrage, le programme ne SAIT PAS où sont les panneaux (un servo
+//  ne renvoie pas sa position). On suppose qu'ils sont repliés, puisque
+//  le CubeSat les replie avant de s'arrêter normalement (REPLIÉ, SAFE).
+//
+//  Rien n'est attaché dans cette fonction. C'est servosAvancer() qui,
+//  pendant l'écran de démarrage, envoie à chaque servo, L'UN APRÈS
+//  L'AUTRE, la seule impulsion « position repliée » pendant 0,5 s, puis le
+//  détache :
+//   - panneau déjà replié : rien ne bouge ;
+//   - panneau resté ouvert (coupure pendant le suivi) : il se replie ;
+//     c'est le seul mouvement possible au démarrage, et il va vers la
+//     position sûre. Jamais d'impulsion vers 90° ou vers 180°.
+//  Ensuite :
+//   - démarrage normal : DÉPLOIEMENT, le servo est rattaché à 0° et
+//     monte progressivement à 90° ;
+//   - reprise du safe mode : la cible est déjà 0°, le servo reste
+//     détaché, rien ne bouge.
 inline void panneauxDemarrer() {
   // ESP32Servo a besoin qu'on lui réserve des « timers » matériels pour
   // générer les signaux PWM. On en réserve deux pour les deux servos.
@@ -95,14 +219,19 @@ inline void panneauxDemarrer() {
 
   panneaux::p[0].broche = PIN_SERVO_1;  panneaux::p[0].adresse = ADDR_LUMIERE_1;
   panneaux::p[1].broche = PIN_SERVO_2;  panneaux::p[1].adresse = ADDR_LUMIERE_2;
+  panneaux::p[0].usMin = SERVO1_US_MIN; panneaux::p[0].usMax = SERVO1_US_MAX; panneaux::p[0].inverse = SERVO1_INVERSE;
+  panneaux::p[1].usMin = SERVO2_US_MIN; panneaux::p[1].usMax = SERVO2_US_MAX; panneaux::p[1].inverse = SERVO2_INVERSE;
 
   for (int i = 0; i < 2; i++) {
     Panneau& pn = panneaux::p[i];
-    pn.servo.setPeriodHertz(50);                               // signal servo standard : 50 Hz
-    pn.servo.attach(pn.broche, SERVO_PULSE_MIN_US, SERVO_PULSE_MAX_US);
-    pn.servo.write(ANGLE_REPLIE);                              // on part replié
+    pinMode(pn.broche, OUTPUT);                                // pas de signal tant que rien n'est attaché
+    digitalWrite(pn.broche, LOW);
     etat.angleServo[i] = ANGLE_REPLIE;
     pn.cible = ANGLE_REPLIE;
+    pn.attache = false;
+    pn.aConfirmer = true;                                      // servosAvancer() enverra la position repliée
+    LOG("[panneaux] servo %d (GPIO%u) : 0 deg = %d us, 90 deg = %d us%s\n", i + 1, pn.broche,
+        impulsionPour(i, 0), impulsionPour(i, 90), pn.inverse ? " (inverse)" : "");
 
     // Mesure continue haute résolution : une nouvelle valeur ~toutes les 120 ms.
     pn.capteurOk = pn.capteur.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, pn.adresse, &Wire);
@@ -123,20 +252,57 @@ inline void viser(int i, int angle, bool forcer = false) {
   if (forcer || abs(angle - panneaux::p[i].cible) >= 3) panneaux::p[i].cible = angle;
 }
 
-// Fait avancer d'un pas le premier servo qui n'est pas arrivé.
+// Appelée à chaque tour de loop(), agit toutes les 20 ms, dans cet ordre :
+//  a) détacher les servos repliés depuis plus de 0,5 s ;
+//  b) au démarrage : envoyer la position repliée, un servo après l'autre ;
+//  c) faire avancer d'un pas le premier servo qui n'est pas arrivé.
 inline void servosAvancer() {
-  if (millis() < panneaux::prochainPasServo) return;
-  panneaux::prochainPasServo = millis() + SERVO_PERIODE_MS;
+  uint32_t maintenant = millis();
+  if (maintenant < panneaux::prochainPasServo) return;
+  panneaux::prochainPasServo = maintenant + SERVO_PERIODE_MS;
 
+  // a) Servo arrivé en position repliée (REPLIÉ, SAFE, démarrage) : on
+  //    coupe son signal. Il sera rattaché au prochain mouvement. Exception :
+  //    le servo en cours de calibration garde son signal, pour qu'on voie
+  //    (et entende) s'il force encore.
+  for (int i = 0; i < 2; i++) {
+    Panneau& pn = panneaux::p[i];
+    bool enCalibration = calibration::actif && calibration::servo == i;
+    if (pn.attache && servoArrive(i) && pn.cible == ANGLE_REPLIE && !enCalibration
+        && maintenant - pn.arriveA >= SERVO_DETACHE_APRES_MS) {
+      servoDetacher(i);
+    }
+  }
+
+  // b) Démarrage : un servo vient de recevoir la position repliée, l'autre
+  //    attend 0,5 s (si les deux panneaux étaient restés ouverts, ils ne se
+  //    replient pas en même temps).
+  if (maintenant < panneaux::occupeJusqua) return;
+  for (int i = 0; i < 2; i++) {
+    Panneau& pn = panneaux::p[i];
+    if (!pn.aConfirmer) continue;
+    pn.aConfirmer = false;
+    servoAttacher(i);                       // première et seule impulsion : position repliée
+    pn.arriveA = maintenant;                // détaché en a) dans 0,5 s si la cible reste 0°
+    panneaux::occupeJusqua = maintenant + SERVO_DETACHE_APRES_MS;
+    return;
+  }
+
+  // c) Mouvement progressif : 2° par pas, UN SEUL servo bouge par pas.
   for (int i = 0; i < 2; i++) {
     if (servoArrive(i)) continue;
+    Panneau& pn = panneaux::p[i];
+    // Servo détaché : on le rattache D'ABORD à l'angle où il est (aucun
+    // saut), le premier pas part au tour suivant.
+    if (!pn.attache) { servoAttacher(i); return; }
     int a = etat.angleServo[i];
-    int c = panneaux::p[i].cible;
+    int c = pn.cible;
     if (abs(c - a) <= SERVO_PAS_DEG) a = c;
     else a += (c > a) ? SERVO_PAS_DEG : -SERVO_PAS_DEG;
     etat.angleServo[i] = a;
-    panneaux::p[i].servo.write(a);
-    return;   // UN SEUL servo bouge par pas : l'autre attendra son tour
+    servoEcrire(i);
+    if (a == c) pn.arriveA = maintenant;    // point de départ du délai avant detach
+    return;   // l'autre servo attendra son tour
   }
 }
 
@@ -164,6 +330,92 @@ inline void panneauxDeployer() {
 inline void panneauxRelancerBalayage() {
   for (int i = 0; i < 2; i++) panneaux::p[i].phase = Phase::ATTENTE_TOUR;
   panneaux::enBalayage = -1;
+}
+
+// ---------------------------------------------------------------------
+//  Calibration de la position repliée (commande « c », MODE_DEV)
+// ---------------------------------------------------------------------
+//  Le principe : le servo choisi est mis à 0° et garde son signal. S'il
+//  bourdonne, il force contre sa butée : « + » ou « - » déplace
+//  l'impulsion de 0° de 10 µs jusqu'à ce qu'il se taise, panneau plaqué.
+//  « h » le met à 90° pour vérifier que le panneau est horizontal.
+//  Rien n'est enregistré en flash : on recopie la ligne affichée dans
+//  config.h, puis on recompile.
+
+// Le réglage qui correspond à la position repliée : usMin, ou usMax si
+// le servo est inversé (0° envoie alors usMax).
+inline int& calibrationReglage(int i) {
+  Panneau& pn = panneaux::p[i];
+  return pn.inverse ? pn.usMax : pn.usMin;
+}
+
+inline void calibrationAfficher() {
+  int i = calibration::servo;
+  const Panneau& pn = panneaux::p[i];
+  int repli = impulsionPour(i, 0);
+  int horizontal = impulsionPour(i, 90);
+  LOG("[calib] servo %d (GPIO%u, %s) a %u deg | 0 deg = %d us (envoye %d us) | 90 deg = %d us (envoye %d us)\n",
+      i + 1, pn.broche, i == 0 ? "roulis" : "tangage", etat.angleServo[i],
+      repli, impulsionEnvoyee(repli), horizontal, impulsionEnvoyee(horizontal));
+  LOG("[calib] ligne a recopier dans config.h :  constexpr int SERVO%d_US_%s = %d;\n",
+      i + 1, pn.inverse ? "MAX" : "MIN", calibrationReglage(i));
+}
+
+// Met le servo choisi à 0° AVEC son signal. S'il est déjà replié (et
+// donc détaché), on le rattache tout de suite : sans signal, on ne
+// pourrait pas entendre s'il force contre la butée.
+inline void calibrationTenirRepli(int i) {
+  viser(i, ANGLE_REPLIE, true);
+  if (servoArrive(i)) servoEcrire(i);
+  // Sinon il est en route vers 0° : servosAvancer() l'y amène
+  // progressivement et ne le détachera pas (servo en calibration).
+}
+
+// Entrée : les deux panneaux se replient (un à la fois, comme toujours),
+// toute recherche de lumière s'arrête. Le servo 1 est choisi.
+inline void calibrationEntrer() {
+  calibration::actif = true;
+  calibration::servo = 0;
+  panneauxReplier();                      // phases REPOS, cibles 0°, plus de balayage
+  calibrationTenirRepli(0);
+  LOG("[calib] CALIBRATION : 1 / 2 choisir le servo, + / - deplacer 0 deg de %d us, "
+      "h 90 deg, q quitter\n", CALIBRATION_PAS_US);
+  calibrationAfficher();
+}
+
+// L'autre servo, s'il était replié, sera détaché par servosAvancer().
+inline void calibrationChoisir(int i) {
+  calibration::servo = i;
+  calibrationTenirRepli(i);
+  calibrationAfficher();
+}
+
+// sens = +1 ou -1 : déplace l'impulsion de la position repliée.
+inline void calibrationAjuster(int sens) {
+  int i = calibration::servo;
+  Panneau& pn = panneaux::p[i];
+  int& reglage = calibrationReglage(i);
+  // Garde-fous : rester dans la plage de la bibliothèque, et garder au
+  // moins 1000 µs entre MIN et MAX (sinon les angles n'ont plus de sens).
+  if (pn.inverse) reglage = constrain(reglage + sens * CALIBRATION_PAS_US, pn.usMin + 1000, US_BIBLIOTHEQUE_MAX);
+  else            reglage = constrain(reglage + sens * CALIBRATION_PAS_US, US_BIBLIOTHEQUE_MIN, pn.usMax - 1000);
+
+  // Déjà à 0° : la nouvelle impulsion part tout de suite (10 µs ≈ 1°,
+  // pas de saut). À 90° après « h » : il redescend à 0° progressivement.
+  calibrationTenirRepli(i);
+  calibrationAfficher();
+}
+
+inline void calibrationHorizontale() {
+  viser(calibration::servo, ANGLE_DEPLOYE, true);
+  LOG("[calib] servo %d vers 90 deg : le panneau doit etre horizontal\n", calibration::servo + 1);
+  calibrationAfficher();
+}
+
+// Sortie : le programme principal remet les cibles du mode en cours.
+inline void calibrationQuitter() {
+  calibration::actif = false;
+  LOG("[calib] fin de la calibration (reglages gardes jusqu'au prochain redemarrage)\n");
 }
 
 // ---------------------------------------------------------------------

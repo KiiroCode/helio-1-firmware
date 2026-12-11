@@ -29,7 +29,40 @@ sol n'a pas besoin d'être modifiée.
 - Dans `config.h` : `SURVEILLER_BATTERIE = false` (sinon : safe mode immédiat).
 - Garder `MODE_DEV 1` : moniteur série à 115200 bauds, une ligne d'état par seconde.
 - Commandes clavier dans le moniteur série : `s` buzzer, `a` appairage,
-  `r` balayage, `v` lumière / soleil virtuel, `x` sortir du safe mode (essais uniquement).
+  `r` balayage, `v` lumière / soleil virtuel, `x` sortir du safe mode (essais uniquement),
+  `c` calibration des servos (voir ci-dessous).
+
+## Servos : réglage par servo et calibration
+Constantes de `config.h` :
+- `SERVO1_US_MIN` / `SERVO1_US_MAX` (GPIO7, roulis) et `SERVO2_US_MIN` /
+  `SERVO2_US_MAX` (GPIO10, tangage) : impulsion pour 0° et pour 180°.
+  Par défaut 500 / 2400 µs. Plage permise : 500 à 2500 µs.
+- `SERVO1_INVERSE` / `SERVO2_INVERSE` : `true` pour un servo monté en miroir.
+  0° veut toujours dire « panneau replié » et 90° « horizontal ».
+- `CALIBRATION_PAS_US` (10 µs) et `SERVO_DETACHE_APRES_MS` (0,5 s).
+
+Comportement : au démarrage, chaque servo reçoit seulement la position
+repliée (l'un après l'autre), puis il est détaché. Un servo replié (REPLIÉ,
+SAFE) est détaché au bout de 0,5 s : il ne force plus. Il est rattaché à
+sa position avant tout mouvement.
+
+**Calibration (MODE_DEV 1, moniteur série, une touche puis Entrée) :**
+1. `c` : entrée en calibration. Les panneaux se replient, le suivi s'arrête,
+   les ordres de la station sol sont refusés. Le servo 1 est choisi.
+2. `1` ou `2` : choisir le servo. Il se met à 0° et garde son signal.
+3. S'il bourdonne, il force contre sa butée : `+` (ou `-`) déplace 0° de 10 µs.
+   Recommencer jusqu'à ce qu'il se taise, panneau plaqué contre la face.
+4. `h` : le servo choisi va à 90°. Le panneau doit être horizontal. Sinon,
+   ajuster `SERVOx_US_MAX` à la main (90° bouge de la moitié du changement).
+5. Recopier dans `config.h` la ligne affichée (`constexpr int SERVO1_US_MIN = …;`),
+   puis `q` pour quitter et recompiler. Rien n'est gardé en flash.
+
+L'impulsion réelle avance par crans de 19,5 µs (PWM 10 bits) : un appui sur
+deux peut ne rien changer. Le moniteur affiche « demandée » et « envoyée ».
+
+**La calibration est liée à la broche, pas au servo.** Après un échange de
+connecteurs GPIO7 / GPIO10, ou le remplacement d'un servo (MG90S plus tard),
+refaire `c`.
 
 ## Avant la démo
 - `MODE_DEV 0` : l'ouverture du boîtier efface alors les appairages, et les

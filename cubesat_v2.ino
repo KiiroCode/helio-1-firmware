@@ -113,6 +113,14 @@ uint8_t causesToujoursActives() {
 void executerCommande(const Commande& cmd) {
   bool acceptee = false;
 
+  // Pendant la calibration (MODE_DEV), la machine à états est figée :
+  // aucun ordre de la station sol ne doit bouger les panneaux.
+  if (calibration::actif) {
+    journaliser(Evt::COMMANDE_REFUSEE, cmd.code);
+    LOG("[cmd] code %u refusee : calibration en cours\n", cmd.code);
+    return;
+  }
+
   switch (static_cast<Cmd>(cmd.code)) {
     case Cmd::DEPLOYER:
       if (etat.mode == Mode::REPLIE) { entrerDeploiement(); acceptee = true; }
@@ -219,11 +227,44 @@ void surveillerAnomalies() {
 //    s : couper / remettre le buzzer      a : ouvrir la fenêtre d'appairage
 //    r : relancer un balayage             v : basculer lumière / soleil virtuel
 //    x : sortir du safe mode (sans station sol, POUR LES ESSAIS UNIQUEMENT)
+//    c : entrer en calibration des servos (voir ci-dessous)
+//
+//  En calibration, seules ces touches comptent :
+//    1 / 2 : choisir le servo (1 = GPIO7 roulis, 2 = GPIO10 tangage)
+//    + / - : déplacer la position repliée (0°) de 10 µs
+//    h     : mettre le servo choisi à 90° (vérifier l'horizontale)
+//    q     : quitter la calibration
+
+// Après la calibration : on redonne aux panneaux les cibles du mode en
+// cours (la calibration les avait tous repliés).
+void reprendreApresCalibration() {
+  switch (etat.mode) {
+    case Mode::DEPLOIEMENT: panneauxDeployer(); break;          // reprend la montée vers 90°
+    case Mode::NOMINAL:     panneauxRelancerBalayage(); break;  // nouvelle recherche de lumière
+    default:                panneauxReplier(); break;           // DEMARRAGE, REPLIE, SAFE : replié
+  }
+}
+
+void commandesCalibration(char c) {
+  switch (c) {
+    case '1': calibrationChoisir(0); break;
+    case '2': calibrationChoisir(1); break;
+    case '+': calibrationAjuster(+1); break;
+    case '-': calibrationAjuster(-1); break;
+    case 'h': calibrationHorizontale(); break;
+    case 'q': calibrationQuitter(); reprendreApresCalibration(); break;
+    case '\n': case '\r': case ' ': break;                      // fin de ligne du moniteur : ignorée
+    default:  LOG("[calib] touches : 1 2 + - h q\n"); break;
+  }
+}
+
 void commandesSerie() {
 #if MODE_DEV
   if (!Serial.available()) return;
   char c = Serial.read();
+  if (calibration::actif) { commandesCalibration(c); return; }
   switch (c) {
+    case 'c': calibrationEntrer(); break;
     case 's': alarmes::silence = !alarmes::silence; LOG("buzzer %s\n", alarmes::silence ? "coupe" : "actif"); break;
     case 'a': liaisonOuvrirFenetre(); break;
     case 'r': panneauxRelancerBalayage(); break;
@@ -321,7 +362,10 @@ void loop() {
   commandesSerie();
 
   // ---- 4) Machine à états : que fait-on dans le mode actuel ? --------
-  switch (etat.mode) {
+  // En calibration, elle est figée : ni déploiement, ni suivi, ni fin du
+  // démarrage. La surveillance des anomalies (étape 2) continue, elle :
+  // une ouverture du boîtier fait toujours entrer en safe mode.
+  if (!calibration::actif) switch (etat.mode) {
     case Mode::DEMARRAGE:
       if (maintenant - debutDemarrage > ECRAN_DEMARRAGE_MS) {
         if (etat.couvercleOuvert) etat.causesSafe |= Cause::COUVERCLE;

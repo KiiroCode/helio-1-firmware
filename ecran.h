@@ -20,6 +20,7 @@
 #include <Adafruit_SSD1306.h>
 #include "config.h"
 #include "etat.h"
+#include "panneaux.h"   // calibration des servos, capteurs de lumière
 
 namespace ecran {
   inline Adafruit_SSD1306 oled(128, 64, &Wire, -1);  // -1 : pas de broche de reset
@@ -111,6 +112,21 @@ inline void dessinerNominal() {
   if (etat.pointage == Pointage::SOLEIL_VIRTUEL) { d.setCursor(80, 56); d.print("[VIRT]"); }
 }
 
+// Calibration des servos (commande « c ») : le servo choisi, son angle,
+// l'impulsion de la position repliée (demandée / réellement envoyée).
+inline void dessinerCalibration() {
+  Adafruit_SSD1306& d = ecran::oled;
+  int i = calibration::servo;
+  int repli = impulsionPour(i, 0);
+  dessinerBandeau("CALIBRATION");
+  d.setTextSize(1);
+  d.setCursor(0, 18); d.printf("Servo %d (GPIO%u) %s", i + 1, panneaux::p[i].broche, i == 0 ? "roul" : "tang");
+  d.setCursor(0, 28); d.printf("Angle %3u deg", etat.angleServo[i]);
+  d.setCursor(0, 38); d.printf("0 deg = %d us", repli);
+  d.setCursor(0, 47); d.printf("envoye  %d us", impulsionEnvoyee(repli));
+  d.setCursor(0, 56); d.print("1 2 + - h q");
+}
+
 // À appeler à chaque tour de loop() : ne redessine que 5 fois par seconde.
 inline void ecranMettreAJour() {
   if (!ecran::present || millis() < ecran::prochainRafraichissement) return;
@@ -124,6 +140,8 @@ inline void ecranMettreAJour() {
     d.setTextSize(1);
     d.setCursor(0, 24);
     d.print(ecran::texteMessage);
+  } else if (calibration::actif) {
+    dessinerCalibration();
   } else if (etat.fenetreAppairage) {
     dessinerAppairage();
   } else if (etat.mode == Mode::DEMARRAGE) {
