@@ -108,14 +108,63 @@ constexpr int CALIBRATION_PAS_US = 10;
 // Chaque touche 1, 2, +, - ou h le réalimente pour 3 s.
 constexpr uint32_t CALIBRATION_TENUE_MS = 3000;
 
-// Délai entre l'arrivée d'un servo en position repliée et la
-// coupure des impulsions (« détaché ») : le temps que le palonnier finisse sa course.
+// Délai entre l'arrivée d'un servo à sa cible (QUELLE QU'ELLE SOIT) et la
+// coupure des impulsions (« détaché ») : le temps que le palonnier finisse
+// sa course. Ensuite le servo ne force plus : il tient sa position par le
+// seul frottement de ses engrenages (suffisant pour un panneau léger).
 constexpr uint32_t SERVO_DETACHE_APRES_MS = 500;
 
-constexpr int ANGLE_REPLIE       = 0;     // panneau plaqué contre la face
+// ---------------------------------------------------------------------
+//  Sécurité des servos pendant les essais sur USB (MG90S, pas de rechange)
+// ---------------------------------------------------------------------
+//  1) BORNES : aucun servo ne reçoit jamais d'ordre hors de
+//     [SERVO_ANGLE_MIN ; SERVO_ANGLE_MAX]. 0° et 180° sont les butées
+//     mécaniques : un servo qui y force chauffe et use ses engrenages.
+//     Les bornes sont appliquées DEUX fois (voir panneaux.h) :
+//       - sur la cible demandée (viser()) : le programme ne « croit »
+//         jamais qu'un panneau est au-delà ;
+//       - sur l'impulsion envoyée (impulsionPour()) : dernier garde-fou,
+//         même si un futur morceau de code oubliait la première.
+//     Conséquence : pendant les essais, « replié » (ANGLE_REPLIE = 0°)
+//     devient 60° et le balayage se fait de 60° à 120°.
+constexpr int SERVO_ANGLE_MIN = 60;
+constexpr int SERVO_ANGLE_MAX = 120;
+static_assert(SERVO_ANGLE_MIN >= 0 && SERVO_ANGLE_MAX <= 180 && SERVO_ANGLE_MIN < SERVO_ANGLE_MAX,
+              "SERVO_ANGLE_MIN/MAX : bornes entre 0 et 180, MIN < MAX");
+
+//  2) VERROU : true = AUCUNE impulsion n'est envoyée aux servos, sauf au
+//     servo autorisé par une commande d'essai du moniteur série (t1, t2,
+//     l1, l2), et seulement pendant la durée de cet essai. Un seul servo
+//     est autorisé à la fois : sur l'USB, les pics de courant de deux
+//     MG90S ensemble peuvent faire chuter le 5 V et redémarrer la carte.
+//     Les servos verrouillés bougent « virtuellement » : le programme fait
+//     comme s'ils avaient atteint leur cible (les modes DÉPLOIEMENT,
+//     NOMINAL... s'enchaînent normalement), mais rien ne bouge en vrai.
+//     false = fonctionnement normal du CubeSat (servos libres), à remettre
+//     seulement avec la batterie et le MT3608.
+constexpr bool VERROU_SERVOS = true;
+
+//  3) Essai bref (commandes t1 / t2) : le servo passe par ces angles, en
+//     douceur (2° toutes les 20 ms), avec une courte pause à chaque arrêt,
+//     puis son signal est coupé. Environ 2 s en tout.
+constexpr int      ESSAI_ANGLES[]       = { 90, 70, 110, 90 };
+constexpr uint32_t ESSAI_PAUSE_MS       = 300;   // pause à chaque angle (< SERVO_DETACHE_APRES_MS)
+constexpr uint32_t ESSAI_DUREE_MAX_MS   = 3000;  // au-delà, coupure quoi qu'il arrive
+//  4) Essai de suivi de la lumière (commandes l1 / l2) : le servo choisi
+//     est autorisé pendant cette durée seulement (balayage ≈ 5 s, puis un
+//     ou deux ajustements), puis coupé.
+constexpr uint32_t SUIVI_ESSAI_MS       = 10000;
+
+constexpr int ANGLE_REPLIE       = 0;     // panneau plaqué contre la face (borné à SERVO_ANGLE_MIN)
 constexpr int ANGLE_DEPLOYE      = 90;    // panneau à l'horizontale
-constexpr int ANGLE_SUIVI_MIN    = 30;    // limites du suivi de la lumière
-constexpr int ANGLE_SUIVI_MAX    = 150;
+// Limites du suivi de la lumière : 30° à 150° dans le CubeSat final,
+// resserrées automatiquement aux bornes de sécurité si elles sont plus
+// étroites (60° à 120° pendant les essais). Sans cela, le balayage
+// mesurerait 4 fois de suite à 60° (30, 40, 50, 60 ramenés à 60).
+constexpr int ANGLE_SUIVI_MIN    = (30  > SERVO_ANGLE_MIN) ? 30  : SERVO_ANGLE_MIN;
+constexpr int ANGLE_SUIVI_MAX    = (150 < SERVO_ANGLE_MAX) ? 150 : SERVO_ANGLE_MAX;
+static_assert(ANGLE_DEPLOYE >= SERVO_ANGLE_MIN && ANGLE_DEPLOYE <= SERVO_ANGLE_MAX,
+              "ANGLE_DEPLOYE doit etre dans les bornes de securite");
 constexpr int SERVO_PAS_DEG      = 2;     // un servo avance de 2° à chaque pas...
 constexpr uint32_t SERVO_PERIODE_MS = 20; // ...toutes les 20 ms (≈ 100°/s, mouvement doux)
 

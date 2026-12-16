@@ -138,11 +138,12 @@ void executerCommande(const Commande& cmd) {
   bool acceptee = false;
   bool refusDejaJournalise = false;
 
-  // Pendant la calibration (MODE_DEV), la machine à états est figée :
-  // aucun ordre de la station sol ne doit bouger les panneaux.
-  if (calibration::actif) {
+  // Pendant la calibration ou un essai bref de servo (MODE_DEV), la
+  // machine à états est figée : aucun ordre de la station sol ne doit
+  // bouger les panneaux.
+  if (calibration::actif || essai::actif) {
     journaliser(Evt::COMMANDE_REFUSEE, cmd.code);
-    LOG("[cmd] code %u refusee : calibration en cours\n", cmd.code);
+    LOG("[cmd] code %u refusee : %s en cours\n", cmd.code, calibration::actif ? "calibration" : "essai servo");
     return;
   }
 
@@ -270,7 +271,16 @@ void surveillerAnomalies() {
 //    s : couper / remettre le buzzer      a : ouvrir la fenêtre d'appairage
 //    r : relancer un balayage             v : basculer lumière / soleil virtuel
 //    x : sortir du safe mode (sans station sol, POUR LES ESSAIS UNIQUEMENT)
-//    c : entrer en calibration des servos (voir ci-dessous)
+//    c : entrer en calibration des servos (voir ci-dessous) ; REFUSÉE tant
+//        que les bornes de sécurité interdisent 0° (SERVO_ANGLE_MIN > 0)
+//
+//  Essais des servos sur USB (VERROU_SERVOS, voir config.h). Taper la
+//  lettre puis le chiffre (« t1 » puis Entrée) :
+//    t1 / t2 : essai bref du servo 1 (GPIO7) ou 2 (GPIO10) : 90° -> 70°
+//              -> 110° -> 90°, ≈ 2 s, puis signal coupé
+//    l1 / l2 : ce servo seul suit la lumière pendant 10 s (mode NOMINAL,
+//              pointage lumière, capteur présent), puis signal coupé
+//    k       : COUPURE IMMÉDIATE des deux servos (arrêt d'urgence)
 //
 //  En calibration, seules ces touches comptent :
 //    1 / 2 : choisir le servo (1 = GPIO7 roulis, 2 = GPIO10 tangage)
@@ -278,8 +288,9 @@ void surveillerAnomalies() {
 //    h     : mettre le servo choisi à 90° (vérifier l'horizontale)
 //    q     : quitter la calibration
 
-// Après la calibration : on redonne aux panneaux les cibles du mode en
-// cours (la calibration les avait tous repliés).
+// Après la calibration ou un essai de servo : on redonne aux panneaux les
+// cibles du mode en cours (la calibration les avait repliés, l'essai en a
+// déplacé un). Avec le verrou, ces mouvements restent « sur le papier ».
 void reprendreApresCalibration() {
   switch (etat.mode) {
     case Mode::DEPLOIEMENT: panneauxDeployer(); break;          // reprend la montée vers 90°
@@ -301,13 +312,70 @@ void commandesCalibration(char c) {
   }
 }
 
+// Coupure immédiate des servos (« k »), quel que soit l'essai en cours.
+void arreterServos() {
+  bool enEssai = essai::actif;
+  if (enEssai) essaiTerminer("ARRET D'URGENCE (k)");
+  else         servosVerrouiller();
+  LOG("[servos] k : les deux servos sont coupes\n");
+  if (enEssai) reprendreApresCalibration();
+}
+
+// Essais t1/t2 (essai bref) et l1/l2 (suivi de la lumière). `type` = 't'
+// ou 'l', `i` = 0 pour le servo 1, 1 pour le servo 2. Chaque refus est
+// expliqué sur le moniteur série (pas dans le journal : ce sont des
+// commandes d'essai, on n'use pas la flash pour elles).
+void commandeEssai(char type, int i) {
+  if (essai::actif || garde::autorise >= 0) {
+    LOG("[essai] refuse : un essai est deja en cours (k pour tout couper)\n");
+    return;
+  }
+  if (etat.mode == Mode::DEMARRAGE) {
+    LOG("[essai] refuse : attendre la fin du demarrage\n");
+    return;
+  }
+  if (type == 't') {
+    essaiCommencer(i);
+    return;
+  }
+  // type == 'l' : il faut que le suivi de la lumière ait un sens.
+  if (etat.mode != Mode::NOMINAL) {
+    LOG("[essai] l%d refuse : mode %s (il faut NOMINAL)\n", i + 1, nomMode(etat.mode));
+  } else if (etat.pointage != Pointage::LUMIERE) {
+    LOG("[essai] l%d refuse : pointage soleil virtuel (v pour repasser en lumiere)\n", i + 1);
+  } else if (!lumiereDisponible(i)) {
+    LOG("[essai] l%d refuse : capteur lumiere absent (0x%02X)\n", i + 1, panneaux::p[i].adresse);
+  } else {
+    suiviEssaiCommencer(i);
+  }
+}
+
 void commandesSerie() {
 #if MODE_DEV
+  // Lettre d'un essai (t ou l) qui attend son chiffre (1 ou 2).
+  static char prefixe = 0;
+
   if (!Serial.available()) return;
   char c = Serial.read();
   if (calibration::actif) { commandesCalibration(c); return; }
+  if (c == '\n' || c == '\r' || c == ' ') return;     // fin de ligne du moniteur : ignorée
+  if (prefixe) {
+    char type = prefixe;
+    prefixe = 0;
+    if (c == '1' || c == '2') commandeEssai(type, c - '1');
+    else LOG("[essai] %c doit etre suivi de 1 ou 2 (ex. : %c1)\n", type, type);
+    return;
+  }
   switch (c) {
-    case 'c': calibrationEntrer(); break;
+    case 't': case 'l': prefixe = c; break;           // on attend le chiffre
+    case 'k': arreterServos(); break;
+    case 'c': if (SERVO_ANGLE_MIN > ANGLE_REPLIE) {
+                LOG("[calib] refusee : la calibration va a 0 deg, hors des bornes %d-%d deg\n",
+                    SERVO_ANGLE_MIN, SERVO_ANGLE_MAX);
+              } else {
+                calibrationEntrer();
+              }
+              break;
     case 's': alarmes::silence = !alarmes::silence; LOG("buzzer %s\n", alarmes::silence ? "coupe" : "actif"); break;
     case 'a': liaisonOuvrirFenetre(); break;
     // r et v suivent les mêmes règles que les ordres de la station sol :
@@ -423,10 +491,12 @@ void loop() {
   commandesSerie();
 
   // ---- 4) Machine à états : que fait-on dans le mode actuel ? --------
-  // En calibration, elle est figée : ni déploiement, ni suivi, ni fin du
-  // démarrage. La surveillance des anomalies (étape 2) continue, elle :
-  // une ouverture du boîtier fait toujours entrer en safe mode.
-  if (!calibration::actif) switch (etat.mode) {
+  // En calibration ou pendant un essai bref de servo, elle est figée :
+  // ni déploiement, ni suivi, ni fin du démarrage. La surveillance des
+  // anomalies (étape 2) continue, elle : une ouverture du boîtier ou une
+  // rotation fait toujours entrer en safe mode.
+  if (essaiAvancer()) reprendreApresCalibration();   // l'essai bref vient de finir
+  if (!calibration::actif && !essai::actif) switch (etat.mode) {
     case Mode::DEMARRAGE:
       if (maintenant - debutDemarrage > ECRAN_DEMARRAGE_MS) {
         if (etat.couvercleOuvert) etat.causesSafe |= Cause::COUVERCLE;
@@ -469,10 +539,21 @@ void loop() {
   // ---- 6) Une ligne de diagnostic par seconde (mode développement) ---
   if (MODE_DEV && maintenant >= prochainLog) {
     prochainLog = maintenant + 1000;
+    // État des servos : « libres » (pas de verrou), « verrou » (aucune
+    // impulsion : les angles affichés sont alors virtuels), ou « S1 3s »
+    // (servo 1 autorisé, encore 3 s).
+    char servos[16];
+    if (!VERROU_SERVOS)          snprintf(servos, sizeof(servos), "libres");
+    else if (garde::autorise < 0) snprintf(servos, sizeof(servos), "verrou");
+    else snprintf(servos, sizeof(servos), "S%d %lus", garde::autorise + 1,
+                  (unsigned long)((garde::autoriseJusqua - maintenant) / 1000));
     // « lux SIM » : lumière simulée (SIMULER_LUMIERE), pas mesurée.
-    LOG("%s | R%+5.1f T%+5.1f rot%5.0f | lux%s %5.0f %5.0f | servo %3u %3u | %4u mV | couv %d\n",
+    // « i2c N » : appels I2C ratés depuis le démarrage avant que le bus se
+    // réveille (bus_i2c.h). Doit rester à 0 sur un bus en bon état.
+    LOG("%s | R%+5.1f T%+5.1f rot%5.0f | lux%s %5.0f %5.0f | servo %3u %3u %s | %4u mV | couv %d | i2c %lu\n",
         nomMode(etat.mode), etat.roulis, etat.tangage, etat.rotationDegS,
         SIMULER_LUMIERE ? " SIM" : "", etat.lux[0], etat.lux[1],
-        etat.angleServo[0], etat.angleServo[1], etat.vbat_mV, etat.couvercleOuvert);
+        etat.angleServo[0], etat.angleServo[1], servos, etat.vbat_mV, etat.couvercleOuvert,
+        (unsigned long)busI2C::echecs);
   }
 }
