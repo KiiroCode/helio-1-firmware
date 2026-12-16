@@ -29,6 +29,7 @@
 #include <Adafruit_Sensor.h>
 #include "config.h"
 #include "etat.h"
+#include "bus_i2c.h"
 
 namespace attitude {
   inline Adafruit_MPU6050 mpu;
@@ -38,18 +39,59 @@ namespace attitude {
   constexpr float RAD_EN_DEG = 57.29578f;
 }
 
+// Lit un registre du MPU directement (sans la bibliothèque), bus réveillé
+// d'abord. Renvoie -1 si la lecture échoue.
+inline int mpuLireRegistre(uint8_t reg) {
+  busI2CReveiller(ADDR_MPU);
+  Wire.beginTransmission(ADDR_MPU);
+  Wire.write(reg);
+  Wire.endTransmission(false);                 // pas de STOP : la lecture suit
+  if (Wire.requestFrom(ADDR_MPU, (uint8_t)1) != 1) return -1;
+  return Wire.read();
+}
+
+// Démarrage du MPU, robuste au défaut du bus (voir bus_i2c.h) :
+//  1) jusqu'à 3 tentatives de mpu.begin(), le bus réveillé avant chacune ;
+//  2) chaque réglage est écrit PUIS RELU, et réécrit s'il n'a pas pris :
+//     la bibliothèque ne vérifie pas ses écritures, et celles qui suivent
+//     ses pauses internes (delay(100)) peuvent être perdues sans bruit ;
+//  3) on vérifie que le MPU est bien sorti de veille (registre 0x6B,
+//     PWR_MGMT_1 : bit 6 = veille). En veille, il renverrait des zéros.
 inline bool attitudeDemarrer() {
-  attitude::present = attitude::mpu.begin(ADDR_MPU, &Wire);
+  for (int essai = 1; essai <= 3 && !attitude::present; essai++) {
+    int rates = busI2CReveiller(ADDR_MPU);
+    attitude::present = attitude::mpu.begin(ADDR_MPU, &Wire);
+    LOG("[attitude] tentative %d : reveil du bus %d appel(s) rate(s), begin() %s\n",
+        essai, rates, attitude::present ? "OK" : "echoue");
+  }
   if (!attitude::present) {
     LOG("[attitude] MPU6050 introuvable en 0x%02X\n", ADDR_MPU);
     return false;
   }
-  // ±4 g suffit largement pour un objet manipulé à la main.
-  attitude::mpu.setAccelerometerRange(MPU6050_RANGE_4_G);
-  // ±500 °/s : on doit pouvoir mesurer au-delà du seuil de 150 °/s.
-  attitude::mpu.setGyroRange(MPU6050_RANGE_500_DEG);
-  // Filtre interne à 21 Hz : élimine les vibrations des servos.
-  attitude::mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+
+  bool ok = false;
+  for (int k = 0; k < 5 && !ok; k++) {
+    // ±4 g suffit largement pour un objet manipulé à la main.
+    busI2CReveiller(ADDR_MPU);
+    attitude::mpu.setAccelerometerRange(MPU6050_RANGE_4_G);
+    // ±500 °/s : on doit pouvoir mesurer au-delà du seuil de 150 °/s.
+    busI2CReveiller(ADDR_MPU);
+    attitude::mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+    // Filtre interne à 21 Hz : élimine les vibrations des servos.
+    busI2CReveiller(ADDR_MPU);
+    attitude::mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+    // Sortie de veille, horloge sur le gyroscope X (comme la bibliothèque).
+    busI2CReveiller(ADDR_MPU);
+    attitude::mpu.enableSleep(false);
+
+    busI2CReveiller(ADDR_MPU);
+    ok = attitude::mpu.getAccelerometerRange() == MPU6050_RANGE_4_G &&
+         attitude::mpu.getGyroRange() == MPU6050_RANGE_500_DEG &&
+         attitude::mpu.getFilterBandwidth() == MPU6050_BAND_21_HZ &&
+         (mpuLireRegistre(0x6B) & 0x40) == 0;
+  }
+  LOG("[attitude] MPU6050 pret, reglages %s (pwr_mgmt_1 = 0x%02X)\n",
+      ok ? "verifies" : "NON CONFIRMES", mpuLireRegistre(0x6B) & 0xFF);
   attitude::dernierCalculUs = micros();
   return true;
 }
@@ -58,6 +100,11 @@ inline bool attitudeDemarrer() {
 // Appelée à chaque tour de loop() (environ 100 fois par seconde).
 inline void attitudeMettreAJour() {
   if (!attitude::present) return;
+
+  // Plus de 4 ms depuis la dernière lecture (écriture en flash, Bluetooth,
+  // écran...) : le bus a pu « s'endormir », on le réveille d'abord, sinon
+  // la lecture échouerait et getEvent() rendrait des valeurs fausses.
+  if (micros() - attitude::dernierCalculUs > 4000) busI2CReveiller(ADDR_MPU);
 
   sensors_event_t acc, gyro, temp;
   attitude::mpu.getEvent(&acc, &gyro, &temp);   // accélération en m/s², rotation en rad/s

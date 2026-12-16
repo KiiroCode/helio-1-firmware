@@ -21,6 +21,7 @@
 #include "config.h"
 #include "etat.h"
 #include "panneaux.h"   // calibration des servos, capteurs de lumière
+#include "bus_i2c.h"    // réveil du bus avant d'écrire (défaut de la plaque d'essai)
 
 namespace ecran {
   inline Adafruit_SSD1306 oled(128, 64, &Wire, -1);  // -1 : pas de broche de reset
@@ -33,6 +34,9 @@ namespace ecran {
 }
 
 inline bool ecranDemarrer() {
+  // Premier échange depuis la mise sous tension : le bus sort d'un long
+  // silence, les premières commandes d'initialisation seraient perdues.
+  busI2CReveiller(ADDR_ECRAN);
   ecran::present = ecran::oled.begin(SSD1306_SWITCHCAPVCC, ADDR_ECRAN);
   if (!ecran::present) { LOG("[ecran] introuvable en 0x%02X\n", ADDR_ECRAN); return false; }
   ecran::oled.clearDisplay();
@@ -168,5 +172,8 @@ inline void ecranMettreAJour() {
   } else {
     dessinerNominal();
   }
+  // Sans MPU (lu à chaque tour), le bus reste muet 200 ms entre deux
+  // images : on le réveille, sinon le début de l'image serait perdu.
+  busI2CReveiller(ADDR_ECRAN);
   d.display();
 }
