@@ -31,6 +31,71 @@ sol n'a pas besoin d'être modifiée.
 - Les appairages ratés ne sont journalisés qu'une fois par minute au plus
   (les autres sont comptés sur le moniteur série).
 
+## État au 16 décembre 2026 (pour reprendre)
+Plaque d'essai alimentée par l'USB du PC, **sans batterie** (ni TP4056, ni MT3608, ni 1N5819).
+
+| Élément | Branchement actuel | État |
+|---|---|---|
+| Écran OLED (0x3C), MPU6050 GY-521 (0x68) | I2C SDA = GPIO5, SCL = GPIO6, VCC = 3V3 | OK |
+| BH1750 GY-302 gauche (0x23, ADDR → GND) | même bus | répond, **barrettes non soudées** |
+| BH1750 GY-302 avant (0x5C, ADDR → 3V3) | même bus | **ne répond pas : barrettes non soudées** |
+| Servo 1 MG90S | signal GPIO7, alimentation broche 5V (USB) | OK (essais `t1`, `l1`) |
+| Servo 2 MG90S | signal GPIO10 (était sur GPIO8 par erreur, corrigé le 16/12) | OK (essai `t2`) |
+| Condensateur 1000 µF 10 V | en parallèle sur l'alimentation des servos | en place |
+| Couvercle | GPIO1 relié à GND par un cavalier (pas de bouton) | OK, pas de safe mode |
+| INT du MPU | non câblé (le code ne l'utilise pas) | écart au dossier, sans effet |
+| Buzzer, LED, pont de mesure batterie | non câblés | — |
+
+Points ouverts : souder les deux GY-302 ; GPIO2 mesurée tirée vers une alimentation
+alors que rien n'y est branché (à vérifier) ; défaut du bus I2C après un silence (voir
+plus bas). Tableau complet des essais : `TESTS.md`.
+
+## Sécurité des servos pendant les essais sur USB
+Règles : un seul servo à la fois, mouvements courts, jamais 0° ni 180°, signal coupé
+après chaque mouvement. Dans `config.h` :
+- `SERVO_ANGLE_MIN = 60`, `SERVO_ANGLE_MAX = 120` : bornes appliquées à la cible
+  (`viser()`) ET à l'impulsion (`impulsionPour()`). « Replié » vaut donc 60°.
+- `VERROU_SERVOS = true` : **aucune impulsion au démarrage**. Les modes s'enchaînent
+  avec des angles virtuels (`servo ... verrou` sur le moniteur). Seule une commande
+  d'essai autorise UN servo, quelques secondes. À remettre à `false` seulement avec la
+  batterie et le MT3608.
+- `SERVO_DETACHE_APRES_MS = 500` : signal coupé 0,5 s après chaque arrivée
+  (par `ledcWrite(broche, 0)`, jamais `detach()` : voir `panneaux.h`).
+
+Commandes du moniteur série (115200 bauds, lettre puis chiffre, puis Entrée) :
+- `t1` / `t2` : essai bref du servo 1 / 2 : 90° → 70° → 110° → 90° (≈ 2 s, 3 s maximum) ;
+- `l1` / `l2` : ce servo seul suit la lumière pendant 10 s (mode NOMINAL, pointage
+  lumière, capteur présent) ;
+- `k` : coupure immédiate des deux servos ;
+- `c` (calibration) est refusée tant que les bornes interdisent 0°.
+
+## Défaut du bus I2C et `bus_i2c.h`
+Sur la plaque actuelle, après plus de ~5 ms sans échange, aucun module n'acquitte les
+premiers échanges pendant ~1 ms. Ce n'est ni le MPU, ni le code, ni le contrôleur de
+l'ESP32 (mesures dans `TESTS.md`). Sans précaution, la bibliothèque du MPU échouait à
+chaque démarrage (« MPU6050 introuvable »).
+`bus_i2c.h` réveille le bus avant un échange qui suit un silence, et le MPU relit ses
+réglages pour les vérifier. Les appels ratés sont comptés : `i2c N` à la fin de la ligne
+d'état. **Sur un bus sain, N reste à 0** : c'est le critère pour valider la réparation
+matérielle (soudure des GY-302, câblage).
+
+## Procédure de test sur la plaque
+1. Compiler et téléverser (Arduino IDE : « ESP32C3 Dev Module », USB CDC On Boot
+   Enabled ; ou `arduino-cli` avec le FQBN `esp32:esp32:esp32c3:CDCOnBoot=cdc`).
+2. Moniteur série à 115200 bauds. Au démarrage, vérifier : `MPU6050 pret, reglages
+   verifies`, `capteur lumiere panneau 1/2 : present`, `VERROU actif`.
+3. Ligne d'état chaque seconde : mode, roulis/tangage, rotation, lux, angles, verrou,
+   `i2c N`.
+4. Écran : bandeau du mode, roulis/tangage, P1/P2, code d'appairage après `a`.
+5. MPU : au repos, valeurs stables ; tourner la plaque dans un seul sens à plus de
+   150 °/s pendant plus de 2 s (≈ 1 tour en 2 s, câble USB tenu) → `[mode] SAFE` ; `x`
+   pour en sortir.
+6. BH1750 : la lampe du téléphone sur un capteur fait monter SA valeur.
+7. Servos (bras libres, un à la fois) : `t1`, `t2`, puis `l1` / `l2` ; `k` en cas de doute.
+8. Commandes `s`, `a`, `r`, `v`, `x` ; reset usine (BOOT 10 s puis cube retourné 3 s).
+9. BLE avec l'iPhone : appairage avec le code de l'OLED, puis lecture sans appairage,
+   hors fenêtre, mauvais code, rejeu (nRF Connect).
+
 ## Premier essai sur table, sans batterie
 - Dans `config.h` : `SURVEILLER_BATTERIE = false` (sinon : safe mode immédiat).
 - Garder `MODE_DEV 1` : moniteur série à 115200 bauds, une ligne d'état par seconde.
@@ -96,6 +161,8 @@ refaire `c`.
   commandes clavier de test disparaissent.
 - `SURVEILLER_BATTERIE = true`.
 - `SIMULER_LUMIERE = false`.
+- Avec la batterie et le MT3608 seulement : `VERROU_SERVOS = false`, puis élargir
+  `SERVO_ANGLE_MIN/MAX` après une calibration (`c`) des MG90S.
 
 ## Ce qui n'a pas pu être testé
 Le code a été écrit et vérifié sans le matériel ni les vraies bibliothèques
