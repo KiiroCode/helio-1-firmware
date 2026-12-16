@@ -93,6 +93,23 @@ Images extraites de la vidéo (36 s) et zoomées, complétées par des mesures �
 
 Puis rebrancher, démarrer, et vérifier `i2c 0` sur la ligne d'état.
 
+## Bilan électrique du 16/12 au soir (après déplacement du fil bleu)
+
+| Point vérifié | Attendu | Mesuré | Statut |
+|---|---|---|---|
+| SDA / SCL au repos | 1 / 1 | 1 / 1 | OK |
+| GPIO1 (couvercle) | relié à GND | 8 mV | OK |
+| GPIO0, GPIO3, GPIO4 | libres | suivent le tirage interne (60–140 mV / 1,7–1,9 V) | OK |
+| GPIO2 | libre | ≥ 2,84 V quel que soit le tirage (relié à une alimentation, ou tiré par la carte elle-même) | à vérifier |
+| Scan I2C (3 tours) | 0x23, 0x3C, 0x5C, 0x68 | 0x23, 0x3C, 0x68 à chaque tour ; 0x5C absent | KO (soudure GY-302) |
+| Lectures enchaînées (1000 WHO_AM_I) | 1000 justes | 1000 / 1000 | OK |
+| Échanges ratés après un silence | 0 | 0 jusqu'à 5 ms ; 2 à 4 après 10–300 ms (contre 3 à 9 le matin) | défaut toujours là, absorbé par `bus_i2c.h` |
+| BH1750 0x23, lecture réelle | valeur en lux | 37,5 lux | OK |
+| Servos 1 et 2 (`t1`, `t2`, `l1`) | mouvement, pas de redémarrage | mouvement vu, aucun redémarrage, compteur `i2c` stable | OK |
+
+Ce que le logiciel ne peut pas mesurer : la tension des rails 3V3 / 5V (pas d'entrée
+analogique sur ces points). Au multimètre : rail des modules ≈ 3,3 V, rail des servos ≈ 5 V.
+
 ## Défaut du bus I2C (tests 3, 4, 9)
 
 **Symptôme** : « MPU6050 introuvable en 0x68 » à chaque démarrage, alors que le MPU répond
