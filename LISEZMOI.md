@@ -31,24 +31,30 @@ sol n'a pas besoin d'être modifiée.
 - Les appairages ratés ne sont journalisés qu'une fois par minute au plus
   (les autres sont comptés sur le moniteur série).
 
-## État au 16 décembre 2026 (pour reprendre)
-Plaque d'essai alimentée par l'USB du PC, **sans batterie** (ni TP4056, ni MT3608, ni 1N5819).
+## État au 20 décembre 2026 (pour reprendre)
+Plaque d'essai alimentée par l'USB du PC, **sans batterie** (ni TP4056, ni MT3608, ni
+interrupteur, ni 1N5819). Tous les tests sont OK sauf la rotation → SAFE, reportée
+(voir `TESTS.md`).
 
 | Élément | Branchement actuel | État |
 |---|---|---|
-| Écran OLED (0x3C), MPU6050 GY-521 (0x68) | I2C SDA = GPIO5, SCL = GPIO6, VCC = 3V3 | OK |
-| BH1750 GY-302 gauche (0x23, ADDR → GND) | même bus | répond, **barrettes non soudées** |
-| BH1750 GY-302 avant (0x5C, ADDR → 3V3) | même bus | **ne répond pas : barrettes non soudées** |
-| Servo 1 MG90S | signal GPIO7, alimentation broche 5V (USB) | OK (essais `t1`, `l1`) |
-| Servo 2 MG90S | signal GPIO10 (était sur GPIO8 par erreur, corrigé le 16/12) | OK (essai `t2`) |
+| Écran OLED 0,96" 128×64 (0x3C) | I2C SDA = GPIO5, SCL = GPIO6, VCC = 3V3 | OK, affichage complet |
+| Accéléromètre (0x68) | même bus ; INT prévu sur GPIO0 (non utilisé par le code) | OK ; WHO_AM_I = 0x68 (compatible MPU6050) |
+| BH1750 GY-302 gauche (0x23, ADDR → GND) | même bus, barrettes soudées | OK, 0 erreur sur 1 466 lectures |
+| BH1750 GY-302 avant (0x5C, ADDR → 3V3) | même bus, barrettes soudées | OK, 0 erreur |
+| Servo 1 MG90S | signal GPIO7, alimentation broche 5V (USB) | OK (`t1`, `l1`) |
+| Servo 2 MG90S | signal GPIO10, alimentation broche 5V | OK (`t2`, `l2`) |
 | Condensateur 1000 µF 10 V | en parallèle sur l'alimentation des servos | en place |
-| Couvercle | GPIO1 relié à GND par un cavalier (pas de bouton) | OK, pas de safe mode |
-| INT du MPU | non câblé (le code ne l'utilise pas) | écart au dossier, sans effet |
+| Couvercle | GPIO1 relié à GND par un cavalier (pas de bouton) | OK ; cavalier retiré = SAFE |
 | Buzzer, LED, pont de mesure batterie | non câblés | — |
 
-Points ouverts : souder les deux GY-302 ; GPIO2 mesurée tirée vers une alimentation
-alors que rien n'y est branché (à vérifier) ; défaut du bus I2C après un silence (voir
-plus bas). Tableau complet des essais : `TESTS.md`.
+Accéléromètre : si un futur module répond 0x70 (MPU-6500) ou 0x71 (MPU-9250) au lieu de
+0x68, `Adafruit_MPU6050::begin()` le refusera ; la correction la plus simple sera alors de
+vérifier WHO_AM_I nous-mêmes dans `attitude.h` et de lire les registres d'accélération et
+de gyroscope (mêmes adresses sur ces puces) sans passer par `begin()`.
+
+Points ouverts : GPIO2 mesurée à 2,84 V ou plus sans rien de branché (à vérifier au
+multimètre) ; INT de l'accéléromètre non détecté sur GPIO0 (sans effet).
 
 ## Sécurité des servos pendant les essais sur USB
 Règles : un seul servo à la fois, mouvements courts, jamais 0° ni 180°, signal coupé
@@ -70,14 +76,15 @@ Commandes du moniteur série (115200 bauds, lettre puis chiffre, puis Entrée) :
 - `c` (calibration) est refusée tant que les bornes interdisent 0°.
 
 ## Défaut du bus I2C et `bus_i2c.h`
-Sur la plaque actuelle, après plus de ~5 ms sans échange, aucun module n'acquitte les
-premiers échanges pendant ~1 ms. Ce n'est ni le MPU, ni le code, ni le contrôleur de
+Le 16/12, après plus de ~5 ms sans échange, aucun module n'acquittait les premiers
+échanges pendant ~1 ms. **Cause trouvée le 20/12 : les GY-302 n'étaient pas soudés** ;
+depuis la soudure, 0 échange raté. Ce n'est ni le MPU, ni le code, ni le contrôleur de
 l'ESP32 (mesures dans `TESTS.md`). Sans précaution, la bibliothèque du MPU échouait à
 chaque démarrage (« MPU6050 introuvable »).
 `bus_i2c.h` réveille le bus avant un échange qui suit un silence, et le MPU relit ses
 réglages pour les vérifier. Les appels ratés sont comptés : `i2c N` à la fin de la ligne
 d'état. **Sur un bus sain, N reste à 0** : c'est le critère pour valider la réparation
-matérielle (soudure des GY-302, câblage).
+matérielle ; c'est le cas depuis le 20/12.
 
 ## Procédure de test sur la plaque
 1. Compiler et téléverser (Arduino IDE : « ESP32C3 Dev Module », USB CDC On Boot
@@ -87,14 +94,20 @@ matérielle (soudure des GY-302, câblage).
 3. Ligne d'état chaque seconde : mode, roulis/tangage, rotation, lux, angles, verrou,
    `i2c N`.
 4. Écran : bandeau du mode, roulis/tangage, P1/P2, code d'appairage après `a`.
-5. MPU : au repos, valeurs stables ; tourner la plaque dans un seul sens à plus de
-   150 °/s pendant plus de 2 s (≈ 1 tour en 2 s, câble USB tenu) → `[mode] SAFE` ; `x`
-   pour en sortir.
+5. Accéléromètre : au repos, valeurs stables ; tourner le module dans un seul sens à plus
+   de 150 °/s pendant plus de 2 s (≈ 300° en 2 s) → `[mode] SAFE`. Sans déplacer la
+   plaque : retirer le cavalier GPIO1–GND → SAFE (couvercle), le remettre, redémarrer
+   (le SAFE doit revenir : il est mémorisé), puis `x` pour en sortir.
 6. BH1750 : la lampe du téléphone sur un capteur fait monter SA valeur.
 7. Servos (bras libres, un à la fois) : `t1`, `t2`, puis `l1` / `l2` ; `k` en cas de doute.
-8. Commandes `s`, `a`, `r`, `v`, `x` ; reset usine (BOOT 10 s puis cube retourné 3 s).
-9. BLE avec l'iPhone : appairage avec le code de l'OLED, puis lecture sans appairage,
-   hors fenêtre, mauvais code, rejeu (nRF Connect).
+8. Commandes `s`, `a`, `r`, `v`, `x` ; reset usine : BOOT maintenu 10 s (écran « RESET
+   USINE »), puis accéléromètre retourné face vers le bas 3 s.
+9. BLE avec l'iPhone (nRF Connect) : appairage avec le code de l'OLED (connexion puis
+   BOOT, ou BOOT puis connexion) ; « Annuler » au code (lecture refusée) ; connexion
+   sans BOOT (refusée) ; code faux (refusé, fenêtre refermée). Rejeu : écrire deux fois
+   la même trame sur la caractéristique commande `E7984FFD…`, par exemple `05E80300`
+   (balayage, compteur 1000) : `evt=10` puis `evt=12`. Le compteur doit dépasser le
+   dernier accepté (remis à 0 par le reset usine).
 
 ## Premier essai sur table, sans batterie
 - Dans `config.h` : `SURVEILLER_BATTERIE = false` (sinon : safe mode immédiat).

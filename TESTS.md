@@ -1,5 +1,71 @@
 # Tests sur carte — CubeSat v2
 
+Règle : un test n'est marqué **OK** que si la preuve est dans la sortie série (ou dans la
+sortie du script de test, pour le BLE côté PC). **EN ATTENTE** = demande une action
+physique ou un choix reporté. **KO** = résultat mesuré différent de l'attendu.
+
+# Session du 20 décembre 2026 (après soudure des GY-302)
+
+Banc : ESP32-C3 SuperMini sur l'USB du PC (COM5), sans batterie (ni TP4056, MT3608,
+interrupteur, 1N5819). I2C SDA = GPIO5, SCL = GPIO6, modules en 3V3 : écran OLED 0,96"
+128×64 (0x3C), accéléromètre en 0x68, BH1750 gauche 0x23 (ADDR → GND) et avant 0x5C
+(ADDR → 3V3), **barrettes soudées**. MG90S : signal GPIO7 (servo 1) et GPIO10 (servo 2),
+broche 5V, 1000 µF 10 V en parallèle. GPIO1 relié à GND par un cavalier (couvercle fermé).
+Firmware : `487a98b` + commentaire de `bus_i2c.h` mis à jour (cause du défaut trouvée).
+Outils : arduino-cli 1.6.0, core esp32 3.3.12, FQBN `esp32:esp32:esp32c3:CDCOnBoot=cdc`.
+Sketchs d'essai temporaires : hors du dépôt (dossier temporaire du PC), jamais commités.
+
+## Soudures BH1750
+
+| Mesure (sketch temporaire, 100 kHz) | Gauche 0x23 | Avant 0x5C | Critère | Statut |
+|---|---|---|---|---|
+| Scan I2C, 3 tours | présent | présent | 0x23, 0x3C, 0x5C, 0x68 distincts | OK |
+| 500 lectures haute résolution, bus actif | 0 erreur I2C, 0 aberrante (0 / 65535) ; 46,7 lx | 0 erreur, 0 aberrante ; 45,0–46,7 lx | 0 erreur | OK |
+| 500 lectures espacées de 25 ms | 0 erreur, 0 aberrante ; 46,7 lx | 0 erreur, 0 aberrante ; 45,8–47,5 lx | 0 erreur | OK |
+| Tenue : modules bougés pendant la lecture continue (466 lectures) | 0 erreur | 0 erreur | 0 erreur | OK |
+| Ombre (main sur les deux) | 7,5–16 lx | 7,5–17 lx | baisse nette | OK |
+| Lampe de l'iPhone sur le gauche seul | **1 100–1 287 lx** | 44–804 lx (débord de la lampe) | le gauche monte le plus | OK |
+| Lampe de l'iPhone sur l'avant seul | 15 lx | **830–851 lx** | l'avant monte, le gauche reste bas | OK |
+| Pas d'inversion gauche / avant | 0x23 = panneau 1 (gauche) dans `config.h` | 0x5C = panneau 2 (avant) | correspondance | OK |
+
+**Bus I2C après soudure** : 0 échange raté après 0, 5, 10, 50 et 300 ms de silence (contre
+3 à 9 le 16/12). Le défaut du bus venait des GY-302 non soudés. Compteur `i2c` du firmware :
+0 ou 1 au démarrage, puis stable.
+
+## Récapitulatif du 20/12/2026
+
+| Test | Résultat attendu | Résultat obtenu (preuve) | Statut | Date |
+|---|---|---|---|---|
+| Chaîne de compilation et port | outils, bibliothèques, carte détectés | arduino-cli 1.6.0, esp32 3.3.12, toutes les bibliothèques ; COM5 | OK | 20/12 |
+| Accéléromètre : identité | WHO_AM_I accepté par la bibliothèque | **WHO_AM_I = 0x68** (3 lectures) : se comporte comme un MPU6050, accepté par Adafruit_MPU6050 sans modification (un MPU-9250 répondrait 0x71, un MPU-6500 0x70) | OK | 20/12 |
+| Accéléromètre : démarrage | trouvé, réglages appliqués | `tentative 1 : reveil du bus 0 appel(s) rate(s), begin() OK`, `reglages verifies (pwr_mgmt_1 = 0x01)` | OK | 20/12 |
+| Accéléromètre : repos | valeurs stables | roulis −0,2 à +0,4°, tangage +5,1 à +5,6°, rotation 2–3 °/s (dérive du gyroscope) | OK | 20/12 |
+| Accéléromètre : rotation → SAFE | > 150 °/s pendant 2 s → `[mode] SAFE` | reporté : tourner la plaque assez vite la décâblerait ; à faire dans le boîtier | EN ATTENTE | — |
+| Écran | affichage complet, non tronqué | vu par l'utilisateur : complet et lisible (0,96" 128×64, pas de troncature) | OK | 20/12 |
+| BH1750 dans le firmware | les deux `present`, lux cohérents | `capteur lumiere panneau 1 (0x23) : present`, `panneau 2 (0x5C) : present` ; 26–56 lx dans la pièce | OK | 20/12 |
+| Servo 1 `t1` | 90° → 70° → 110° → 90°, coupé | 1450 → 1238 → 1661 → 1450 µs, `essai termine, signal coupe` ; mouvement vu | OK | 20/12 |
+| Servo 2 `t2` | idem sur GPIO10 | mêmes impulsions, coupé ; mouvement vu | OK | 20/12 |
+| Suivi `l1` / `l2` | balayage 60–120°, coupure à 10 s | balayage complet, lumière uniforme → soleil virtuel (servo 1 à 90°, servo 2 à 85° pour un tangage de +5°), `fin de l'autorisation` à 10,0 s ; aucun redémarrage ; mouvements vus | OK | 20/12 |
+| Couvercle ouvert → SAFE | SAFE cause couvercle | cavalier GPIO1 retiré : `evt=5`, `[mode] SAFE (causes 0x04)`, `couv 1` | OK | 20/12 |
+| SAFE mémorisé après coupure | reprise du SAFE au démarrage | cavalier remis (`evt=6`), reset : `safe mode en cours avant la coupure (causes 0x04)` puis `[mode] SAFE` | OK | 20/12 |
+| Commande `x` | sortie du SAFE | `evt=4 detail=1`, DEPLOIEMENT → NOMINAL | OK | 20/12 |
+| Commandes `s`, `a`, `r`, `v` | effets attendus | `buzzer coupe` / `buzzer actif` ; `debut du balayage` ; `soleil virtuel` / `lumiere` ; `evt=7 fenetre d'appairage ouverte` | OK | 20/12 |
+| Reset usine | BOOT 10 s + module retourné 3 s | `evt=13` (clés effacées), `evt=14`, redémarrage logiciel (cause 3) | OK | 20/12 |
+| BLE : appairage iPhone (code OLED) | liaison chiffrée et authentifiée | nRF Connect : connexion, BOOT, code → `evt=8`, `liaison chiffree et authentifiee` | OK | 20/12 |
+| BLE : commandes authentifiées | règles de mode respectées | compteurs 102–105 : « Déployer » refusé en NOMINAL (`evt=11`), « Replier » puis « Déployer » acceptés (`evt=10`) | OK | 20/12 |
+| BLE : lecture sans appairage | refusée | iPhone, « Annuler » au code : `evt=9 detail=3`, déconnexion | OK | 20/12 |
+| BLE : hors fenêtre | refusé | connexion sans BOOT : `demande d'appairage`, `evt=9 detail=3` | OK | 20/12 |
+| BLE : mauvais code, fenêtre ouverte | refusé, fenêtre refermée | BOOT puis code faux : `appairage refuse`, déconnexion | OK | 20/12 |
+| BLE : rejeu | 2e envoi identique refusé | PC (code OLED saisi) : `05E80300` → `evt=10 detail=5` (`compteur 1000 : OK`), même trame → **`evt=12 detail=5`** | OK | 20/12 |
+
+Points ouverts (sans effet sur les tests) :
+- GPIO2 : toujours ≥ 2,84 V quel que soit le tirage interne, rien n'y est branché d'après la
+  plaque ; à mesurer au multimètre (et vérifier si c'est la carte elle-même).
+- INT de l'accéléromètre : GPIO0 se comporte comme une broche libre (ne suit pas une sortie
+  push-pull) ; à vérifier si le fil est bien sur GPIO0. Le code n'utilise pas INT.
+
+# Session du 16 décembre 2026 (historique)
+
 Banc du **16 décembre 2026** : ESP32-C3 SuperMini sur l'USB du PC (COM5), pas de
 batterie, pas de TP4056 / MT3608 / 1N5819. Écran, MPU6050 et deux GY-302 (BH1750) sur
 l'I2C (SDA = GPIO5, SCL = GPIO6). Deux MG90S sur GPIO7 / GPIO10, alimentés par la broche 5V
@@ -10,10 +76,6 @@ Firmware : copie de travail basée sur `f4647b1`, avec :
 - le réveil du bus I2C (`bus_i2c.h`), voir « Défaut du bus I2C » plus bas.
 
 Compilé avec arduino-cli 1.6.0, core esp32 3.3.12, FQBN `esp32:esp32:esp32c3:CDCOnBoot=cdc`.
-
-Règle : un test n'est marqué **OK** que si la preuve est dans la sortie série (ou dans la
-sortie du script de test, pour le BLE côté PC). **EN ATTENTE** = demande une action
-physique, un regard humain ou l'iPhone. **KO** = résultat mesuré différent de l'attendu.
 
 ## Récapitulatif (série 2, après le réveil du bus I2C)
 

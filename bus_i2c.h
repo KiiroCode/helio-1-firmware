@@ -10,8 +10,15 @@
 //  Mesures faites : bus au repos parfaitement à 1 (aucun module ne parle
 //  tout seul), bits d'adresse exacts sur le fil, même défaut avec un I2C
 //  logiciel (le contrôleur de l'ESP32 n'y est pour rien), même défaut
-//  que le processeur dorme ou non. La cause est donc matérielle (modules,
-//  alimentation ou masse du bus) et reste à trouver sur la plaque.
+//  que le processeur dorme ou non. La cause était donc matérielle.
+//
+//  CAUSE TROUVÉE (20/12/2026) : les barrettes des deux GY-302 (BH1750)
+//  n'étaient pas soudées. Un module mal alimenté, relié au bus par ses
+//  seules broches SDA/SCL, perturbait tous les échanges. Après soudure :
+//  0 échange raté, même après 300 ms de silence, et 0 erreur sur 1 466
+//  lectures des BH1750. Le réveil ci-dessous est gardé comme filet de
+//  sécurité (il ne coûte presque rien sur un bus sain) ; le compteur
+//  « i2c N » doit maintenant rester à 0.
 //
 //  Conséquence sans ce fichier : la bibliothèque du MPU réessaie 5 fois
 //  avec 10 ms de pause entre les essais... chaque essai tombe dans la
