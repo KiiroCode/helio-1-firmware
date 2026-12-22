@@ -4,13 +4,13 @@
 //  C'EST LE CŒUR DU BONUS SÉCURITÉ.
 //
 //  Vocabulaire BLE en deux lignes :
-//   - le CubeSat est un « serveur GATT » : il expose un SERVICE qui
+//   - HELIO-1 est un « serveur GATT » : il expose un SERVICE qui
 //     contient des CARACTÉRISTIQUES (des petites cases de données) ;
 //   - l'iPhone est le « client » : il lit, écrit, ou s'abonne aux
 //     notifications de ces caractéristiques.
 //
 //  Notre service contient 3 caractéristiques :
-//   - TÉLÉMÉTRIE (lecture + notification) : l'état du CubeSat, 24 octets,
+//   - TÉLÉMÉTRIE (lecture + notification) : l'état d'HELIO-1, 24 octets,
 //     envoyé 2 fois par seconde ;
 //   - COMMANDE (écriture) : les ordres de la station sol, 4 octets ;
 //   - JOURNAL (lecture) : les 16 derniers événements, 129 octets.
@@ -28,7 +28,7 @@
 //
 //  Comment l'appairage est protégé :
 //   0) UN CODE À CHAQUE CONNEXION : pas de « bonding ». Aucune clé n'est
-//      mémorisée, ni par le CubeSat ni par l'iPhone. Après une
+//      mémorisée, ni par HELIO-1 ni par l'iPhone. Après une
 //      déconnexion ou une perte de signal, la reconnexion refait un
 //      appairage complet : appui sur BOOT, nouveau code à saisir.
 //      Les clés laissées par un ancien firmware sont effacées au démarrage.
@@ -37,13 +37,13 @@
 //      Le mode « Secure Connections uniquement » est imposé : l'ancien
 //      appairage « legacy », dont le code peut être retrouvé à partir
 //      d'un enregistrement radio, est refusé.
-//   2) Le CubeSat a un écran mais pas de clavier : DISPLAY_ONLY. Il
+//   2) HELIO-1 a un écran mais pas de clavier : DISPLAY_ONLY. Il
 //      AFFICHE un code à 6 chiffres, l'iPhone le fait SAISIR.
 //   3) Le code est tiré au hasard à chaque ouverture de la fenêtre
 //      (appui court sur BOOT, 60 s). Jamais de code fixe dans le code.
 //      Et un code ne sert qu'à UNE tentative : réussie ou ratée, la
 //      fenêtre se referme (il faut rappuyer sur BOOT pour réessayer).
-//   4) Hors fenêtre, le CubeSat fournit un code aléatoire qu'il
+//   4) Hors fenêtre, HELIO-1 fournit un code aléatoire qu'il
 //      n'affiche pas : personne ne peut le deviner, l'appairage échoue.
 //      Et s'il réussissait quand même, il serait annulé.
 //   5) Une seule connexion à la fois (liaison::connexion).
@@ -459,7 +459,7 @@ inline void liaisonMettreAJour() {
     LOG("[ble] BOOT non appuye a temps : code en attente oublie\n");
   }
 
-  // Le CubeSat n'accepte qu'UNE connexion à la fois (il cesse d'émettre sa
+  // HELIO-1 n'accepte qu'UNE connexion à la fois (il cesse d'émettre sa
   // publicité une fois connecté). Un appareil qui se connecte sans jamais
   // s'authentifier bloquerait donc la vraie station : on le coupe.
   if (etat.stationConnectee && !etat.stationAuthentifiee

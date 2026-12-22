@@ -1,4 +1,4 @@
-# CubeSat — firmware Arduino (version 2)
+# HELIO-1 — firmware Arduino (version 2)
 
 ## Installer
 1. Arduino IDE 2 + paquet **esp32 by Espressif Systems** (version 3.x).
@@ -6,7 +6,7 @@
 3. Bibliothèques (Croquis › Inclure une bibliothèque › Gérer les bibliothèques) :
    NimBLE-Arduino **2.x** (h2zero), Adafruit SSD1306, Adafruit GFX Library,
    Adafruit MPU6050, Adafruit Unified Sensor, ESP32Servo, BH1750 (Christopher Laws).
-4. Ouvrir `cubesat_v2.ino` : les autres fichiers `.h` apparaissent en onglets.
+4. Ouvrir `helio1_v2.ino` : les autres fichiers `.h` apparaissent en onglets.
 
 ## Version 2 : ce qui change à l'usage
 La version 2 corrige les failles relevées par la revue du 10/12/2026
@@ -21,7 +21,7 @@ sol n'a pas besoin d'être modifiée.
   mémorisée. Après une déconnexion ou une perte de signal, il faut un
   nouveau code. Les deux ordres marchent : BOOT puis connexion, ou
   connexion puis BOOT (l'écran affiche « Appui BOOT » ; 25 s pour appuyer). Les clés d'un ancien firmware sont
-  effacées au démarrage : sur l'iPhone, Réglages › Bluetooth › CubeSat ›
+  effacées au démarrage : sur l'iPhone, Réglages › Bluetooth › HELIO-1 ›
   « Oublier cet appareil », une seule fois après la mise à jour.
 - **Un code d'appairage = un seul essai** : après une faute de frappe (ou
   un essai d'un autre appareil), la fenêtre se ferme. Rappuyer sur BOOT

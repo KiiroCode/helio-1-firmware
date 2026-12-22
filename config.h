@@ -1,5 +1,5 @@
 // =====================================================================
-//  config.h — Tous les réglages du CubeSat au même endroit
+//  config.h — Tous les réglages d'HELIO-1 au même endroit
 // ---------------------------------------------------------------------
 //  Ce fichier ne contient QUE des constantes : numéros de broches,
 //  adresses I2C, seuils, durées, identifiants Bluetooth.
@@ -140,7 +140,7 @@ static_assert(SERVO_ANGLE_MIN >= 0 && SERVO_ANGLE_MAX <= 180 && SERVO_ANGLE_MIN 
 //     Les servos verrouillés bougent « virtuellement » : le programme fait
 //     comme s'ils avaient atteint leur cible (les modes DÉPLOIEMENT,
 //     NOMINAL... s'enchaînent normalement), mais rien ne bouge en vrai.
-//     false = fonctionnement normal du CubeSat (servos libres), à remettre
+//     false = fonctionnement normal d'HELIO-1 (servos libres), à remettre
 //     seulement avec la batterie et le MT3608.
 constexpr bool VERROU_SERVOS = true;
 
@@ -157,7 +157,7 @@ constexpr uint32_t SUIVI_ESSAI_MS       = 10000;
 
 constexpr int ANGLE_REPLIE       = 0;     // panneau plaqué contre la face (borné à SERVO_ANGLE_MIN)
 constexpr int ANGLE_DEPLOYE      = 90;    // panneau à l'horizontale
-// Limites du suivi de la lumière : 30° à 150° dans le CubeSat final,
+// Limites du suivi de la lumière : 30° à 150° dans la version finale,
 // resserrées automatiquement aux bornes de sécurité si elles sont plus
 // étroites (60° à 120° pendant les essais). Sans cela, le balayage
 // mesurerait 4 fois de suite à 60° (30, 40, 50, 60 ramenés à 60).
@@ -210,7 +210,7 @@ constexpr float    MOUVEMENT_DEG         = 15.0f; // le cube a bougé de plus de
 // ---------------------------------------------------------------------
 // Mettre à false pour les essais sur table SANS batterie (carte alimentée
 // par l'USB de l'ordinateur) : sinon la tension mesurée (~0 V) serait
-// jugée anormale et le CubeSat partirait aussitôt en safe mode.
+// jugée anormale et HELIO-1 partirait aussitôt en safe mode.
 constexpr bool     SURVEILLER_BATTERIE   = false; // essai sur plaque sans batterie : remettre à true avec la LiPo
 constexpr float    PONT_DIVISEUR         = 2.0f;  // 100 kΩ / 100 kΩ : la broche voit Vbat / 2
 constexpr uint16_t VBAT_FAIBLE_MV        = 3400;  // batterie faible : safe mode
@@ -237,7 +237,7 @@ constexpr uint32_t ECRAN_DEMARRAGE_MS    = 2000;  // durée de l'écran de déma
 // ---------------------------------------------------------------------
 //  UUID 128 bits tirés au hasard pour ce projet. La station sol utilise
 //  EXACTEMENT les mêmes valeurs (fichier index.html).
-#define BLE_NOM            "CubeSat"
+#define BLE_NOM            "HELIO-1"
 #define UUID_SERVICE       "c178b83b-1c79-453b-98c0-b962552136d4"
 #define UUID_TELEMETRIE    "18c0d646-934a-4259-bf4a-9c1dd7317164"
 #define UUID_COMMANDE      "e7984ffd-ae08-4fde-891f-b31027903f93"

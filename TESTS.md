@@ -1,4 +1,6 @@
-# Tests sur carte — CubeSat v2
+# Tests sur carte — HELIO-1, firmware v2
+
+Le projet s'appelait « CubeSat » jusqu'au 21/12/2026 : les relevés antérieurs gardent l'ancien nom.
 
 Règle : un test n'est marqué **OK** que si la preuve est dans la sortie série (ou dans la
 sortie du script de test, pour le BLE côté PC). **EN ATTENTE** = demande une action

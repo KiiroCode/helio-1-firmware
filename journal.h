@@ -1,14 +1,14 @@
 // =====================================================================
 //  journal.h — Journal des événements et mémoire non volatile
 // ---------------------------------------------------------------------
-//  Le CubeSat note les événements importants (démarrage, safe mode,
+//  HELIO-1 note les événements importants (démarrage, safe mode,
 //  ouverture du boîtier, commande refusée...) dans un journal.
 //  Ce journal est sauvegardé dans la mémoire NVS de l'ESP32 (une petite
 //  zone de la flash prévue pour ça) grâce à la bibliothèque Preferences :
 //  il survit donc aux coupures d'alimentation. C'est ce qui permet de
 //  « détecter » une coupure : on la voit au redémarrage suivant.
 //
-//  Il n'y a pas d'horloge réelle dans le CubeSat. Un événement est donc
+//  Il n'y a pas d'horloge réelle dans HELIO-1. Un événement est donc
 //  daté par (numéro de démarrage, secondes depuis ce démarrage).
 //
 //  Le journal est circulaire : 16 cases, la plus ancienne est écrasée
@@ -101,7 +101,8 @@ struct Verrou {
   ~Verrou() { xSemaphoreGive(verrouMemoire); }
 };
 
-// Ouvre l'espace de stockage "cubesat" et recharge ce qui y était.
+// Ouvre l'espace de stockage "cubesat" (ancien nom du projet, gardé exprès : le changer
+// ferait oublier le journal, le compteur anti-rejeu et le safe mode mémorisé) et recharge ce qui y était.
 inline void journalDemarrer() {
   verrouMemoire = xSemaphoreCreateMutex();  // avant tout journaliser()
   prefs.begin("cubesat", false);  // false = lecture ET écriture
@@ -114,7 +115,7 @@ inline void journalDemarrer() {
   etat.dernierCompteur = prefs.getUShort("cpt", 0);
 
   // Causes de safe mode encore en cours au moment de la coupure. Sans
-  // cela, il suffisait de débrancher le CubeSat pour sortir du safe mode
+  // cela, il suffisait de débrancher HELIO-1 pour sortir du safe mode
   // sans passer par la station sol.
   safeSauve = prefs.getUChar("safe", 0);
   etat.causesSafe = safeSauve;
@@ -155,7 +156,7 @@ inline void sauverSafe(uint8_t causes) {
   prefs.putUChar("safe", causes);
 }
 
-// Efface TOUT ce que le CubeSat a mémorisé (reset usine).
+// Efface TOUT ce qu'HELIO-1 a mémorisé (reset usine).
 inline void effacerMemoire() {
   Verrou v;
   prefs.clear();
