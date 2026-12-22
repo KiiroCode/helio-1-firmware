@@ -1,8 +1,8 @@
 // =====================================================================
-//  etat.h — L'état partagé du CubeSat
+//  etat.h — L'état partagé d'HELIO-1
 // ---------------------------------------------------------------------
 //  Tous les modules (écran, Bluetooth, panneaux...) ont besoin de savoir
-//  dans quel mode est le CubeSat, ce que mesurent les capteurs, etc.
+//  dans quel mode est HELIO-1, ce que mesurent les capteurs, etc.
 //  Plutôt que de passer ces informations de fonction en fonction, on les
 //  range dans UNE structure globale : `etat`.
 //
@@ -14,7 +14,7 @@
 #include <Arduino.h>
 
 // Les modes de fonctionnement (voir le tableau « Comment il fonctionne »
-// du dossier). Le CubeSat est toujours dans UN seul de ces modes.
+// du dossier). HELIO-1 est toujours dans UN seul de ces modes.
 enum class Mode : uint8_t {
   DEMARRAGE = 0,  // écran de démarrage, vérifications
   DEPLOIEMENT = 1,// les panneaux s'ouvrent l'un après l'autre
@@ -23,7 +23,7 @@ enum class Mode : uint8_t {
   SAFE = 4        // anomalie : panneaux repliés, balise, attente du sol
 };
 
-// Pourquoi le CubeSat est passé en safe mode. Ce sont des « drapeaux » :
+// Pourquoi HELIO-1 est passé en safe mode. Ce sont des « drapeaux » :
 // plusieurs causes peuvent être vraies en même temps, chacune occupe un
 // bit d'un octet (1, 2, 4, 8...). On les combine avec | et on teste avec &.
 namespace Cause {
@@ -40,7 +40,7 @@ enum class Pointage : uint8_t {
   SOLEIL_VIRTUEL = 1  // ignorer la lumière, compenser seulement l'inclinaison
 };
 
-struct EtatCubeSat {
+struct EtatHelio {
   Mode     mode = Mode::DEMARRAGE;
   uint8_t  causesSafe = 0;        // drapeaux Cause:: actifs au moment de l'entrée en safe mode
   Pointage pointage = Pointage::LUMIERE;
@@ -78,7 +78,7 @@ struct EtatCubeSat {
 
 // La variable globale elle-même. « inline » permet de la déclarer dans
 // un .h inclus par plusieurs fichiers sans créer de doublon.
-inline EtatCubeSat etat;
+inline EtatHelio etat;
 
 // Petit utilitaire : nom lisible d'un mode, pour l'écran et les logs.
 inline const char* nomMode(Mode m) {

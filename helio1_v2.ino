@@ -1,5 +1,5 @@
 // =====================================================================
-//  cubesat_v2.ino — Programme principal du CubeSat de bureau (version 2)
+//  helio1_v2.ino — Programme principal d'HELIO-1, CubeSat de bureau (version 2)
 // ---------------------------------------------------------------------
 //  Carte : ESP32-C3 SuperMini (Arduino IDE : « ESP32C3 Dev Module »,
 //          Outils › USB CDC On Boot › Enabled).
@@ -14,7 +14,7 @@
 //  Preferences est fournie avec le paquet esp32.
 //
 //  ORGANISATION DU CODE
-//  Chaque fichier .h de ce dossier s'occupe d'UNE partie du CubeSat :
+//  Chaque fichier .h de ce dossier s'occupe d'UNE partie d'HELIO-1 :
 //    config.h       réglages (broches, seuils, UUID)
 //    etat.h         l'état partagé entre tous les modules
 //    journal.h      journal des événements + mémoire non volatile
@@ -26,7 +26,7 @@
 //    ecran.h        affichage OLED
 //    liaison.h      Bluetooth sécurisé avec la station sol
 //  Ce fichier-ci est le « chef d'orchestre » : il initialise tout, puis
-//  décide du MODE du CubeSat et appelle chaque module à chaque tour.
+//  décide du MODE d'HELIO-1 et appelle chaque module à chaque tour.
 //
 //  RÈGLE D'OR : la boucle loop() ne s'arrête jamais (pas de delay()).
 //  Chaque module regarde l'heure (millis()) et ne travaille que quand
@@ -161,7 +161,7 @@ void executerCommande(const Commande& cmd) {
       break;
 
     case Cmd::SORTIR_SAFE:
-      // Seule la station sol peut sortir le CubeSat du safe mode, et
+      // Seule la station sol peut sortir HELIO-1 du safe mode, et
       // seulement si plus aucune anomalie n'est présente.
       if (etat.mode == Mode::SAFE && causesToujoursActives() == 0) {
         sortirSafe(0);
@@ -413,7 +413,7 @@ void setup() {
   Serial.setTxTimeoutMs(0);
   delay(500);                    // laisse le temps au moniteur série de se connecter
 #endif
-  LOG("\n=== CubeSat ===\n");
+  LOG("\n=== HELIO-1 ===\n");
 
   // Pourquoi la carte a-t-elle (re)démarré ? Mise sous tension, bouton
   // reset, chute de tension (brownout), plantage (panic, watchdog)...
@@ -436,7 +436,7 @@ void setup() {
   liaisonDemarrer();
 
   // Boîtier déjà ouvert à la mise sous tension (ouvert pendant que le
-  // CubeSat était éteint) : il n'y aura pas de transition « fermé ->
+  // HELIO-1 était éteint) : il n'y aura pas de transition « fermé ->
   // ouvert » dans loop(), on applique donc la même réaction ici, après
   // liaisonDemarrer() qui initialise le Bluetooth. Le safe mode suivra à
   // la fin du DEMARRAGE (voir loop()).

@@ -311,7 +311,7 @@ inline void servosAutoriser(int i, uint32_t dureeMs) {
 // ---------------------------------------------------------------------
 //  Au démarrage, le programme ne SAIT PAS où sont les panneaux (un servo
 //  ne renvoie pas sa position). On suppose qu'ils sont repliés, puisque
-//  le CubeSat les replie avant de s'arrêter normalement (REPLIÉ, SAFE).
+//  HELIO-1 les replie avant de s'arrêter normalement (REPLIÉ, SAFE).
 //
 //  Rien n'est attaché dans cette fonction. C'est servosAvancer() qui,
 //  pendant l'écran de démarrage, envoie à chaque servo, L'UN APRÈS
@@ -521,7 +521,7 @@ inline void panneauxDeployer() {
 // changement de mode, fin du déploiement...). Un panneau sans capteur
 // n'est pas concerné : il reste (ou passe, via panneauxPiloter) en
 // soleil virtuel. Le refus explicite d'un ORDRE (station sol, clavier)
-// est fait dans cubesat_v2.ino, qui sait d'où vient l'ordre.
+// est fait dans helio1_v2.ino, qui sait d'où vient l'ordre.
 inline void panneauxRelancerBalayage() {
   for (int i = 0; i < 2; i++) {
     if (lumiereDisponible(i)) panneaux::p[i].phase = Phase::ATTENTE_TOUR;
@@ -633,7 +633,7 @@ inline void calibrationQuitter() {
 //  une pause de 0,3 s à chaque arrêt. Puis son signal est coupé. Durée
 //  ≈ 2 s ; au-delà de ESSAI_DUREE_MAX_MS (3 s), coupure quoi qu'il arrive
 //  (c'est servosAvancer() qui le fait, à la fin de l'autorisation).
-//  Pendant l'essai, la machine à états est figée (cubesat_v2.ino) : ni le
+//  Pendant l'essai, la machine à états est figée (helio1_v2.ino) : ni le
 //  déploiement ni le suivi ne peuvent changer la cible du servo.
 
 inline void essaiTerminer(const char* raison) {
@@ -692,7 +692,7 @@ inline bool essaiAvancer() {
 //  (garde::panneauSeul). À la fin, servosAvancer() coupe tout et
 //  servosVerrouiller() rend la main aux deux panneaux (servos verrouillés).
 //  Les conditions (mode NOMINAL, pointage lumière, capteur présent) sont
-//  vérifiées par cubesat_v2.ino avant l'appel.
+//  vérifiées par helio1_v2.ino avant l'appel.
 inline void suiviEssaiCommencer(int i) {
   panneaux::enBalayage = -1;                     // un balayage en cours de l'autre panneau est abandonné
   panneaux::p[1 - i].phase = Phase::REPOS;

@@ -68,7 +68,7 @@ inline void dessinerDemarrage() {
   Adafruit_SSD1306& d = ecran::oled;
   dessinerBandeau("DEMARRAGE");
   d.setTextSize(2);
-  d.setCursor(0, 22);  d.print("CubeSat");
+  d.setCursor(0, 22);  d.print("HELIO-1");
   d.setTextSize(1);
   d.setCursor(0, 44);  d.printf("Demarrage n%u", etat.nbDemarrages);
   d.setCursor(0, 54);  d.printf("Cause reset : %u", etat.causeReset);
