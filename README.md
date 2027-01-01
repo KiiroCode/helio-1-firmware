@@ -6,6 +6,8 @@ It is a learning project on the security of space systems: the satellite is smal
 
 The other half is the [ground station](https://github.com/KiiroCode/helio-1-station-sol), a web page with a [simulation you can try](https://kiirocode.github.io/helio-1-station-sol/) without any hardware.
 
+> **Design change**: HELIO-1 is moving to a **single solar panel on the roof**, tilted on two axes by the two servos. The code in this repository still drives the earlier design, two panels on the sides, and this page describes the code as it is.
+
 ## Modes
 
 | Mode | What happens |
